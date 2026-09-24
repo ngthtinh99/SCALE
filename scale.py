@@ -1083,11 +1083,11 @@ FULL_REVIEW_FALLBACKS: dict[int, tuple[str, ...]] = {
 }
 
 
+# Representing a row in the Source CSV file
 @dataclass(frozen=True)
 class SourceRow:
     doc_id: int
     orig_text: str
-
 
 def load_source_csv(path: Path) -> tuple[SourceRow, ...]:
     """Read only ``doc_id`` and ``orig_text``; never consume reference CFs."""
