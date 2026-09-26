@@ -141,7 +141,7 @@ def load_scale_results(path: Path, source: Sequence[SourceRow]) -> list[str]:
 
 
 def validate_rq2_protocol(settings: dict[str, Any]) -> None:
-    """Enforce the exact decision rule shared by RQ2 search and evaluation."""
+    """Enforce the model and window settings shared by RQ2 search and evaluation."""
 
     classifier = settings.get("classifier")
     if not isinstance(classifier, dict):
@@ -150,7 +150,6 @@ def validate_rq2_protocol(settings: dict[str, Any]) -> None:
         "model_name": EXPECTED_CLASSIFIER,
         "model_revision": EXPECTED_CLASSIFIER_REVISION,
         "max_length": WINDOW_SIZE,
-        "long_context_policy": "iflip_majority",
         "long_context_window_step": WINDOW_STEP,
     }
     mismatches = {

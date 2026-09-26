@@ -18,10 +18,16 @@ from typing import Any, Iterable, Sequence
 
 
 # Import third-party libraries
+import nltk
 import numpy as np
 import torch
 import torch.nn.functional as F
+from nltk.corpus import opinion_lexicon
+from nltk.corpus import wordnet as wn
+from nltk.sentiment import SentimentIntensityAnalyzer
+from nltk.tokenize import sent_tokenize
 from rapidfuzz.distance import Levenshtein
+from spacy.lang.en import English
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 
@@ -61,7 +67,7 @@ def load_config(path: Path | str = DEFAULT_CONFIG, experiment: str = "imdb") -> 
 # Utilities
 def seed_everything(seed: int) -> None:
     random.seed(seed)
-    np.random.seed(seed % (2**32))
+    np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
@@ -76,24 +82,20 @@ def choose_device() -> str:
 
 
 class ClassifierBackend:
-    """One shared tokenizer/model backend for the complete pipeline run."""
+    """Shared iFlip majority-vote tokenizer/model backend for the pipeline."""
 
     def __init__(
         self,
         model_name: str,
         model_revision: str,
         max_length: int,
-        window_stride: int = 128,
         window_batch_size: int = 32,
-        long_context_policy: str = "mean_logit_overflow",
         long_context_window_step: int = 256,
     ):
         self.model_name = model_name
         self.model_revision = model_revision
         self.max_length = max_length
-        self.window_stride = window_stride
         self.window_batch_size = window_batch_size
-        self.long_context_policy = long_context_policy
         self.long_context_window_step = long_context_window_step
         self.device = choose_device()
         print(f"Loading {model_name}@{model_revision} on {self.device}")
@@ -112,12 +114,8 @@ class ClassifierBackend:
         payload_length = self.max_length - int(self.tokenizer.num_special_tokens_to_add(pair=False))
         if payload_length <= 0:
             raise ValueError("classifier max_length leaves no room for text tokens")
-        if not 0 <= self.window_stride < payload_length:
-            raise ValueError(f"window_stride must be in [0, {payload_length})")
         if self.window_batch_size <= 0:
             raise ValueError("classifier window_batch_size must be positive")
-        if self.long_context_policy not in {"mean_logit_overflow", "iflip_majority"}:
-            raise ValueError(f"Unknown long-context policy: {self.long_context_policy}")
         if not 0 < self.long_context_window_step < self.max_length:
             raise ValueError("window step must be positive and smaller than max_length")
         if int(self.model.config.num_labels) != 2:
@@ -207,73 +205,27 @@ class ClassifierBackend:
     def predict_many(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:
             return np.empty((0, int(self.model.config.num_labels)), dtype=np.float32)
-        if self.long_context_policy == "iflip_majority":
-            return self._predict_iflip_majority(texts)
-        encoded = self.tokenizer(
-            list(texts),
-            padding=True,
-            truncation=True,
-            max_length=self.max_length,
-            stride=self.window_stride,
-            return_overflowing_tokens=True,
-            return_tensors="pt",
-        )
-        sample_mapping = encoded.pop("overflow_to_sample_mapping")
-        mapping = sample_mapping.detach().cpu().numpy().astype(np.int64, copy=False)
-
-        # Keep short-input batches intact to preserve the CEval forward path.
-        if np.array_equal(mapping, np.arange(len(texts), dtype=np.int64)):
-            encoded = encoded.to(self.device)
-            return (
-                F.softmax(self.model(**encoded).logits, dim=-1).detach().cpu().numpy()
-            )
-
-        if mapping.ndim != 1 or len(mapping) == 0:
-            raise RuntimeError("tokenizer returned an invalid overflow mapping")
-        counts = np.bincount(mapping, minlength=len(texts))
-        if len(counts) != len(texts) or np.any(counts == 0):
-            raise RuntimeError("tokenizer lost an input while creating windows")
-        window_logits = []
-        for start in range(0, len(mapping), self.window_batch_size):
-            end = start + self.window_batch_size
-            model_inputs = {
-                name: tensor[start:end].to(self.device)
-                for name, tensor in encoded.items()
-            }
-            window_logits.append(self.model(**model_inputs).logits.detach().cpu().numpy())
-        flat_logits = np.concatenate(window_logits, axis=0).astype(np.float64, copy=False)
-        pooled_logits = np.zeros((len(texts), flat_logits.shape[1]), dtype=np.float64)
-        np.add.at(pooled_logits, mapping, flat_logits)
-        pooled_logits /= counts[:, None]
-        pooled_logits -= np.max(pooled_logits, axis=1, keepdims=True)
-        probabilities = np.exp(pooled_logits)
-        probabilities /= np.sum(probabilities, axis=1, keepdims=True)
-        return probabilities
+        return self._predict_iflip_majority(texts)
 
 
 def ensure_nltk() -> None:
-    import nltk
-
-    for resource, package, required in (
-        ("tokenizers/punkt", "punkt", True),
-        ("tokenizers/punkt_tab", "punkt_tab", False),
-        ("corpora/opinion_lexicon", "opinion_lexicon", True),
-        ("corpora/wordnet", "wordnet", True),
-        ("corpora/omw-1.4", "omw-1.4", False),
-        # Keep both taggers for the existing fallback behavior.
-        ("taggers/averaged_perceptron_tagger", "averaged_perceptron_tagger", False),
-        ("taggers/averaged_perceptron_tagger_eng", "averaged_perceptron_tagger_eng", False),
+    """Ensure the resources used with NLTK are available."""
+    for resource, package in (
+        ("tokenizers/punkt_tab/english/", "punkt_tab"),
+        ("corpora/opinion_lexicon/", "opinion_lexicon"),
+        ("corpora/wordnet/", "wordnet"),
+        ("taggers/averaged_perceptron_tagger_eng/", "averaged_perceptron_tagger_eng"),
+        ("sentiment/vader_lexicon/vader_lexicon.txt", "vader_lexicon"),
     ):
         try:
             nltk.data.find(resource)
         except LookupError:
-            downloaded = nltk.download(package, quiet=True)
-            if not downloaded and required:
-                raise RuntimeError(f"Could not download required NLTK data: {package}")
+            if not nltk.download(package, quiet=True):
+                raise RuntimeError(f"Could not download NLTK data: {package}")
 
 
 class ClassifierOracle:
-    """Batched, cached probability oracle matching the CEval classifier."""
+    """Batched, cached probability oracle matching the classifier."""
 
     def __init__(self, backend: ClassifierBackend, batch_size: int):
         self.backend = backend
@@ -318,8 +270,6 @@ def validate_classifier(oracle: ClassifierOracle) -> None:
 
 def split_sentences(text: str) -> list[str]:
     try:
-        from nltk.tokenize import sent_tokenize
-
         parts = sent_tokenize(text)
     except Exception:
         parts = re.split(r"(?<=[.!?])\s+", text)
@@ -401,8 +351,6 @@ TARGET_WORDS = {
 
 
 def load_opinion_words() -> tuple[set[str], set[str]]:
-    from nltk.corpus import opinion_lexicon
-
     pos = {w.lower() for w in opinion_lexicon.positive()}
     neg = {w.lower() for w in opinion_lexicon.negative()}
     # Curated polarity overrides ambiguous opinion-lexicon entries.
@@ -437,8 +385,6 @@ def rough_pos(word: str) -> str:
 def wordnet_opposites(
     word: str, target_label: int, pos_hint: str | None
 ) -> tuple[str, ...]:
-    from nltk.corpus import wordnet as wn
-
     want = 1 if target_label == 1 else -1
     candidates = []
     wordnet_pos = {"adj": wn.ADJ, "adv": wn.ADV, "noun": wn.NOUN, "verb": wn.VERB,}.get(pos_hint)
@@ -457,8 +403,6 @@ def wordnet_opposites(
 @lru_cache(maxsize=10000)
 def wordnet_lemma(word: str, pos_hint: str) -> str:
     """Return a conservative lemma for morphology-preserving substitutions."""
-    from nltk.corpus import wordnet as wn
-
     wordnet_pos = {"adj": wn.ADJ, "adv": wn.ADV, "noun": wn.NOUN, "verb": wn.VERB,}.get(pos_hint)
     try:
         return wn.morphy(word.lower(), wordnet_pos) or word.lower()
@@ -538,8 +482,6 @@ def penn_to_rough_pos(tag: str) -> str | None:
 @lru_cache(maxsize=10000)
 def has_wordnet_adjective_sense(word: str) -> bool:
     try:
-        from nltk.corpus import wordnet as wn
-
         return bool(wn.synsets(word.lower(), pos=wn.ADJ))
     except LookupError:
         return False
@@ -581,8 +523,6 @@ def tagged_matches(sentence: str) -> list[tuple[re.Match[str], str | None, str |
     if not matches:
         return []
     try:
-        import nltk
-
         tags = nltk.pos_tag([match.group(0) for match in matches])
         tagged = []
         for idx, (match, (_, tag)) in enumerate(zip(matches, tags)):
@@ -919,7 +859,7 @@ def select_diverse_flips(
     flips = [c for c, p in zip(unique, probs) if int(np.argmax(p)) == target_label]
     if not flips:
         return []
-    # Primary output: minimal CEval-like token distance, then strongest target p.
+    # Primary output: minimal token distance, then strongest target p.
     flip_probs = {c: float(oracle.predict(c)[target_label]) for c in flips}
     orig_dist = {c: token_distance_fast(original, c) for c in flips}
     first = min(flips, key=lambda c: (orig_dist[c], -flip_probs[c], c))
@@ -1115,11 +1055,10 @@ def load_source_csv(path: Path) -> tuple[SourceRow, ...]:
     return tuple(rows)
 
 
-class CevalTokenDistance:
-    """Exact Levenshtein over CEval's blank-English spaCy tokens."""
+class TokenDistance:
+    """Exact Levenshtein over blank-English spaCy tokens."""
 
     def __init__(self) -> None:
-        from spacy.lang.en import English
         self._tokenizer = English().tokenizer
         self._tokens: dict[str, tuple[str, ...]] = {}
         self._distances: dict[tuple[str, str], int] = {}
@@ -1150,13 +1089,6 @@ class LocalSentimentConsistency:
     """VADER guard used when choosing the primary counterfactual."""
 
     def __init__(self, margin: float) -> None:
-        import nltk
-        from nltk.sentiment import SentimentIntensityAnalyzer
-        try:
-            nltk.data.find("sentiment/vader_lexicon/vader_lexicon.txt")
-        except LookupError:
-            if not nltk.download("vader_lexicon", quiet=True):
-                raise RuntimeError("could not download the VADER lexicon")
         self._analyzer = SentimentIntensityAnalyzer()
         self.margin = margin
 
@@ -1592,7 +1524,7 @@ def choose_outputs(
     accepted_candidates: Sequence[ScoredCandidate],
     *,
     audit: DocumentAudit,
-    distance: CevalTokenDistance,
+    distance: TokenDistance,
     config: PostProcessingConfig,
 ) -> list[ScoredCandidate]:
     unique = {candidate.candidate_id: candidate for candidate in accepted_candidates}
@@ -1654,14 +1586,11 @@ def run_document(
     *,
     config: PostProcessingConfig,
     oracle: TargetClassifier,
-    distance: CevalTokenDistance,
+    distance: TokenDistance,
     sentiment: LocalSentimentConsistency | None,
 ) -> tuple[list[str], int]:
     """Search for the configured number of independently verified flips."""
 
-    if hasattr(torch.backends, "cudnn"):
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
     oracle.begin_document()
     audit = DocumentAudit(source.doc_id)
 
@@ -1829,7 +1758,7 @@ def run_counterfactual_generation(
     source_rows: Sequence[SourceRow],
     config: Config,
 ) -> list[dict[str, str]]:
-    """The complete paper algorithm, executed document by document."""
+    """The complete algorithm, executed document by document."""
     classifier_config = config.classifier
     generation_config = config.generation
     post_config = config.post_processing
@@ -1837,27 +1766,22 @@ def run_counterfactual_generation(
     global POS_WORDS, NEG_WORDS
     POS_WORDS, NEG_WORDS = load_opinion_words()
     seed_everything(generation_config.seed)
-    cudnn_state = None
     if hasattr(torch.backends, "cudnn"):
-        cudnn_state = (
-            bool(torch.backends.cudnn.deterministic),
-            bool(torch.backends.cudnn.benchmark),
-        )
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
 
-    distance = CevalTokenDistance()
+    distance = TokenDistance()
     sentiment = (
         LocalSentimentConsistency(post_config.vader_compound_margin)
         if post_config.require_sentiment_consistency
         else None
     )
     backend = ClassifierBackend(
-        classifier_config.model_name,
-        classifier_config.model_revision,
-        classifier_config.max_length,
-        classifier_config.window_stride,
-        classifier_config.window_batch_size,
-        classifier_config.long_context_policy,
-        classifier_config.long_context_window_step,
+        model_name=classifier_config.model_name,
+        model_revision=classifier_config.model_revision,
+        max_length=classifier_config.max_length,
+        window_batch_size=classifier_config.window_batch_size,
+        long_context_window_step=classifier_config.long_context_window_step,
     )
     generation_oracle = ClassifierOracle(backend, generation_config.batch_size)
     validate_classifier(generation_oracle)
@@ -1865,9 +1789,6 @@ def run_counterfactual_generation(
     records = []
     for source_row in source_rows:
         doc_id = source_row.doc_id
-        if cudnn_state is not None:
-            torch.backends.cudnn.deterministic = cudnn_state[0]
-            torch.backends.cudnn.benchmark = cudnn_state[1]
         seed_everything(generation_config.seed)
         document_started_at = time.perf_counter()
         try:

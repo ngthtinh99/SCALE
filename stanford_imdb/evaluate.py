@@ -60,19 +60,19 @@ def length_bin(token_count: int) -> str:
 
 
 def classifier_window_spans(
-    payload_tokens: int, payload_length: int, stride: int
+    token_count: int, max_length: int, window_step: int
 ) -> tuple[tuple[int, int], ...]:
-    if payload_tokens <= payload_length:
-        return ((0, payload_tokens),)
-    step = payload_length - stride
+    """Return iFlip's source slices, including the BERT special tokens."""
+    if token_count <= max_length:
+        return ((0, token_count),)
     spans: list[tuple[int, int]] = []
     start = 0
     while True:
-        end = min(start + payload_length, payload_tokens)
+        end = min(start + max_length, token_count)
         spans.append((start, end))
-        if end == payload_tokens:
+        if end == token_count:
             return tuple(spans)
-        start += step
+        start += window_step
 
 
 def changed_bert_geometry(
@@ -112,13 +112,14 @@ def changed_bert_geometry(
 class TextMetrics:
     """Cache tokenizations within one evaluator batch."""
 
-    def __init__(self, tokenizer: Any, distance: Any, max_length: int, stride: int):
+    def __init__(self, tokenizer: Any, distance: Any, max_length: int, window_step: int):
         self.tokenizer = tokenizer
         self.distance = distance
         self.special_tokens = int(tokenizer.num_special_tokens_to_add(pair=False))
+        self.max_length = max_length
         self.payload_length = max_length - self.special_tokens
-        self.stride = stride
-        if self.payload_length <= 0 or not 0 <= stride < self.payload_length:
+        self.window_step = window_step
+        if self.payload_length <= 0 or not 0 < window_step < max_length:
             raise ValueError("invalid classifier window geometry")
         self._ids: dict[str, tuple[int, ...]] = {}
 
@@ -133,8 +134,15 @@ class TextMetrics:
         return len(self.ids(text)) + self.special_tokens
 
     def windows(self, text: str) -> tuple[tuple[int, int], ...]:
-        return classifier_window_spans(
-            len(self.ids(text)), self.payload_length, self.stride
+        payload_tokens = len(self.ids(text))
+        spans = classifier_window_spans(
+            payload_tokens + self.special_tokens, self.max_length, self.window_step
+        )
+        # Map source slices to payload positions by excluding BERT's leading
+        # [CLS] and trailing [SEP], before iFlip decodes and re-encodes them.
+        return tuple(
+            (max(0, start - 1), min(payload_tokens, end - 1))
+            for start, end in spans
         )
 
     def edit_metrics(self, original: str, generated: str) -> dict[str, Any]:
@@ -321,7 +329,7 @@ def evaluate(
     config_path: Path,
     output_dir: Path,
 ) -> tuple[Path, Path]:
-    from scale import CevalTokenDistance, ClassifierBackend, load_config
+    from scale import ClassifierBackend, TokenDistance, load_config
 
     results_path = results_csv.expanduser().resolve()
     manifest_path = manifest_csv.expanduser().resolve()
@@ -334,19 +342,17 @@ def evaluate(
         raise ValueError("RQ3 head-window ablation requires max_length=512")
 
     backend = ClassifierBackend(
-        classifier.model_name,
-        classifier.model_revision,
-        classifier.max_length,
-        classifier.window_stride,
-        classifier.window_batch_size,
-        classifier.long_context_policy,
-        classifier.long_context_window_step,
+        model_name=classifier.model_name,
+        model_revision=classifier.model_revision,
+        max_length=classifier.max_length,
+        window_batch_size=classifier.window_batch_size,
+        long_context_window_step=classifier.long_context_window_step,
     )
     metrics = TextMetrics(
         backend.tokenizer,
-        CevalTokenDistance(),
+        TokenDistance(),
         classifier.max_length,
-        classifier.window_stride,
+        classifier.long_context_window_step,
     )
 
     started = time.perf_counter()
@@ -478,7 +484,7 @@ def evaluate(
         for column, output_rows in by_output.items()
     }
     summary = {
-        "schema_version": "scale-long-eval-v2",
+        "schema_version": "scale-long-eval-v3",
         "results_csv": str(results_path),
         "config": str(config_path),
         "manifest_csv": str(manifest_path),
@@ -497,9 +503,9 @@ def evaluate(
             ),
             "max_length": classifier.max_length,
             "head512_payload_tokens": metrics.payload_length,
-            "window_stride": classifier.window_stride,
+            "long_context_window_step": classifier.long_context_window_step,
             "window_batch_size": classifier.window_batch_size,
-            "aggregation": "equal mean of window logits, then softmax",
+            "aggregation": "majority vote; lowest class id breaks an exact tie",
         },
         "evaluation_runtime_seconds": time.perf_counter() - started,
         "metric_definitions": {
@@ -513,7 +519,8 @@ def evaluate(
                 "share of BERT edit operations after the first payload window"
             ),
             "windows_touched": (
-                "original classifier windows intersecting a BERT-token edit"
+                "original iFlip source slices, before decode/re-encode, "
+                "intersecting a BERT-token edit"
             ),
         },
         "perplexity": None,

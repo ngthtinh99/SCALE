@@ -3,9 +3,7 @@
     "model_name": "textattack/bert-base-uncased-imdb",
     "model_revision": "c70b9f391af2067f7eff69a03940218bba9b8d39",
     "max_length": 512,
-    "window_stride": 128,
     "window_batch_size": 32,
-    "long_context_policy": "mean_logit_overflow",
     "long_context_window_step": 256
   },
   "generation": {
@@ -48,9 +46,6 @@
   "experiments": {
     "imdb": {},
     "long_imdb": {
-      "classifier": {
-        "long_context_policy": "iflip_majority"
-      },
       "generation": {
         "diversity_size": 2
       },
