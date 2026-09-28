@@ -44,7 +44,11 @@
     "vader_compound_margin": 0.2
   },
   "experiments": {
-    "imdb": {},
+    "imdb": {
+      "post_processing": {
+        "require_sentiment_consistency": false
+      }
+    },
     "long_imdb": {
       "post_processing": {
         "target_probability_threshold": 0.5,
@@ -55,6 +59,10 @@
         "window_repair_phase_count": 5
       }
     },
-    "stanford_imdb": {}
+    "stanford_imdb": {
+      "post_processing": {
+        "require_sentiment_consistency": false
+      }
+    }
   }
 }
