@@ -9,7 +9,6 @@ import json
 import math
 import random
 import re
-import time
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -34,45 +33,32 @@ ClassifierConfig = GenerationConfig = PostProcessingConfig = SimpleNamespace
 
 @dataclass
 class Config:
-    """Configuration for the pipeline."""
+    """Configurations for the pipeline."""
     classifier: ClassifierConfig
     generation: GenerationConfig
     post_processing: PostProcessingConfig
 
 def load_config(path: Path, experiment: str) -> Config:
     """Load and merge three config sections with experiment overrides."""
+    # Load the JSON configuration file
     value = json.loads(path.read_text(encoding="utf-8"))
     profile = value["experiments"][experiment]
+
+    # Merge the three config sections with experiment overrides
     settings = {
         name: value[name] | profile.get(name, {})
         for name in ("classifier", "generation", "post_processing")
     }
+    
     return Config(
-        classifier=ClassifierConfig(**settings["classifier"]),
-        generation=GenerationConfig(**settings["generation"]),
-        post_processing=PostProcessingConfig(**settings["post_processing"]),
+        ClassifierConfig(**settings["classifier"]),
+        GenerationConfig(**settings["generation"]),
+        PostProcessingConfig(**settings["post_processing"]),
     )
 
 
-# Utilities
-def seed_everything(seed: int) -> None:
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-
-
-def choose_device() -> str:
-    if torch.cuda.is_available():
-        return "cuda"
-    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-        return "mps"
-    return "cpu"
-
-
 class ClassifierBackend:
-    """Shared iFlip majority-vote tokenizer/model backend for the pipeline."""
+    """Tokenizer and model backend for the pipeline."""
 
     def __init__(
         self,
@@ -87,7 +73,7 @@ class ClassifierBackend:
         self.max_length = max_length
         self.window_batch_size = window_batch_size
         self.long_context_window_step = long_context_window_step
-        self.device = choose_device()
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"Loading {model_name}@{model_revision} on {self.device}")
         self.tokenizer = AutoTokenizer.from_pretrained(
             model_name, revision=model_revision, use_fast=True,
@@ -196,21 +182,6 @@ class ClassifierBackend:
         if not texts:
             return np.empty((0, int(self.model.config.num_labels)), dtype=np.float32)
         return self._predict_iflip_majority(texts)
-
-
-def ensure_nltk() -> None:
-    """Ensure the resources used with NLTK are available."""
-    for resource, package in (
-        ("tokenizers/punkt_tab/english/", "punkt_tab"),
-        ("corpora/opinion_lexicon/", "opinion_lexicon"),
-        ("corpora/wordnet/", "wordnet"),
-        ("taggers/averaged_perceptron_tagger_eng/", "averaged_perceptron_tagger_eng"),
-    ):
-        try:
-            nltk.data.find(resource)
-        except LookupError:
-            if not nltk.download(package, quiet=True):
-                raise RuntimeError(f"Could not download NLTK data: {package}")
 
 
 class ClassifierOracle:
@@ -337,17 +308,6 @@ TARGET_WORDS = {
         "adv": ("poorly", "badly", "awkwardly", "painfully", "terribly"),
     },
 }
-
-
-def load_opinion_words() -> tuple[set[str], set[str]]:
-    pos = {w.lower() for w in opinion_lexicon.positive()}
-    neg = {w.lower() for w in opinion_lexicon.negative()}
-    # Curated polarity overrides ambiguous opinion-lexicon entries.
-    pos.update(CURATED_POSITIVE)
-    pos.difference_update(CURATED_NEGATIVE)
-    neg.update(CURATED_NEGATIVE)
-    neg.difference_update(CURATED_POSITIVE)
-    return pos, neg
 
 
 POS_WORDS: set[str] = set()
@@ -693,13 +653,7 @@ def replace_sentence_sentiment(
             and changed < max_changes
             and polarity(token) == source_polarity
         ):
-            options = replacements_for(
-                token,
-                target_label,
-                variant + changed,
-                pos_hint=pos_hint,
-                penn_tag=penn_tag,
-            )
+            options = replacements_for(token, target_label, variant + changed, pos_hint, penn_tag)
             if options:
                 chosen = next(
                     (item for item in options if item.lower() not in used_replacements),
@@ -729,7 +683,7 @@ def local_candidate_pool(
             edited = list(sentences)
             for idx in active:
                 edited[idx] = replace_sentence_sentiment(
-                    edited[idx], source_label, target_label, variant, max_changes=level + 1
+                    edited[idx], source_label, target_label, variant, level + 1
                 )
             candidate = " ".join(edited)
             if candidate != " ".join(sentences):
@@ -808,8 +762,8 @@ def greedy_verified_candidates(
                     occurrence[3],
                     target_label,
                     run + occ_idx + edit_no,
-                    pos_hint=occurrence[4],
-                    penn_tag=occurrence[5],
+                    occurrence[4],
+                    occurrence[5],
                 )
                 for replacement in options[: cfg.greedy_replacements_per_occurrence]:
                     candidate_sentences.append(replace_occurrence(current, occurrence, replacement))
@@ -891,8 +845,8 @@ def run_one(
         oracle,
         cfg.shapley_permutations,
         cfg.seed + doc_id,
-        neutral_sentences=neutral_sentences,
-        max_evaluations=(
+        neutral_sentences,
+        (
             cfg.long_context_max_shapley_evaluations if long_context else None
         ),
     )
@@ -910,12 +864,7 @@ def run_one(
     selected = select_diverse_flips(document, candidates, target_label, oracle, cfg)
     # Expand in attribution order before trying greedy completion.
     if len(selected) < cfg.diversity_size and len(top_indices) < cfg.max_top_sentences:
-        expanded = select_top_sentences(
-            phi,
-            tau=1.0,
-            min_k=cfg.max_top_sentences,
-            max_k=cfg.max_top_sentences,
-        )
+        expanded = select_top_sentences(phi, 1.0, cfg.max_top_sentences, cfg.max_top_sentences)
         if len(expanded) > len(top_indices):
             top_indices = expanded
             candidates.extend(
@@ -937,11 +886,11 @@ def run_one(
                 target_label,
                 oracle,
                 cfg,
-                seed=cfg.seed + doc_id,
+                cfg.seed + doc_id,
             )
         )
         selected = select_diverse_flips(document, candidates, target_label, oracle, cfg)
-    oracle.clear_cache(keep=[document, *selected])
+    oracle.clear_cache([document, *selected])
     return selected
 
 
@@ -1025,11 +974,16 @@ def load_source_csv(path: Path) -> tuple[SourceRow, ...]:
     rows = []
     with path.open("r", encoding="utf-8-sig", newline="") as handle:
         reader = csv.reader(handle)
+
+        # Validate header and find column indices
         header = [column.strip() for column in next(reader)]
         if "orig_text" not in header:
             raise ValueError("source CSV requires an orig_text column")
+        
         text_index = header.index("orig_text")
         id_index = header.index("doc_id") if "doc_id" in header else None
+
+        # Read and validate each row
         for row in reader:
             if not row:
                 continue
@@ -1045,7 +999,7 @@ def load_source_csv(path: Path) -> tuple[SourceRow, ...]:
 
 
 class TokenDistance:
-    """Exact Levenshtein over blank-English spaCy tokens."""
+    """Levenshtein distance over blank-English spaCy tokens."""
 
     def __init__(self) -> None:
         self._tokenizer = English().tokenizer
@@ -1069,7 +1023,6 @@ class TokenDistance:
         return value
 
     def clear_cache(self) -> None:
-        """Release per-document token and distance caches."""
         self._tokens.clear()
         self._distances.clear()
 
@@ -1144,7 +1097,6 @@ class TargetClassifier:
     def score(
         self,
         proposals: Sequence[Proposal],
-        *,
         target_label: int,
         audit: DocumentAudit,
         force_forward: bool = False,
@@ -1189,7 +1141,6 @@ def lexical_map(target_label: int) -> dict[str, str]:
 def lexical_proposals(
     parent: ScoredCandidate,
     target_label: int,
-    *,
     audit: DocumentAudit,
     limit: int,
 ) -> list[Proposal]:
@@ -1246,7 +1197,7 @@ def sentence_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def add_sentence(text: str, sentence: str, *, placement: str, position: int | None = None) -> str:
+def add_sentence(text: str, sentence: str, placement: str, position: int | None = None) -> str:
     sentence = sentence.strip()
     if placement == "ending":
         return text.rstrip() + " " + sentence
@@ -1267,12 +1218,11 @@ def ending_closure_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
     audit: DocumentAudit,
-    *,
     strong: bool = False,
 ) -> list[Proposal]:
     templates = STRONG_VERDICTS[target_label] if strong else SHORT_CLOSURES[target_label]
     return [
-        Proposal(add_sentence(parent.text, sentence, placement="ending"), 1, 0)
+        Proposal(add_sentence(parent.text, sentence, "ending"), 1, 0)
         for parent in parents if candidate_closure_count(parent, audit) == 0
         for sentence in templates
     ]
@@ -1282,7 +1232,6 @@ def verdict_slot_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
     audit: DocumentAudit,
-    *,
     slot_limit: int,
 ) -> list[Proposal]:
     proposals = []
@@ -1298,9 +1247,7 @@ def verdict_slot_proposals(
         )
         for sentence in STRONG_VERDICTS[target_label]:
             for placement, position, preference in placements:
-                edited = add_sentence(
-                    parent.text, sentence, placement=placement, position=position,
-                )
+                edited = add_sentence(parent.text, sentence, placement, position)
                 proposals.append(Proposal(edited, 1, preference))
     return proposals
 
@@ -1317,7 +1264,7 @@ def progressive_verdict_proposals(
         prior_count = candidate_closure_count(parent, audit)
         sentence = templates[(parent_index + depth) % len(templates)]
         for placement, preference in (("ending", 0), ("beginning", 1)):
-            edited = add_sentence(parent.text, sentence, placement=placement)
+            edited = add_sentence(parent.text, sentence, placement)
             proposals.append(Proposal(edited, prior_count + 1, preference))
     return proposals
 
@@ -1335,9 +1282,9 @@ def combined_distinct_verdict_proposals(
         if candidate_closure_count(parent, audit) != 0:
             continue
         for index, sentence in enumerate(templates):
-            beginning = add_sentence(parent.text, sentence, placement="beginning")
+            beginning = add_sentence(parent.text, sentence, "beginning")
             ending = templates[(index + 1) % len(templates)]
-            combined = add_sentence(beginning, ending, placement="ending")
+            combined = add_sentence(beginning, ending, "ending")
             proposals.append(Proposal(combined, 2, 1))
     return proposals
 
@@ -1358,7 +1305,6 @@ def _nearest_sentence_boundary(text: str, target_offset: int) -> int:
 def _window_pair_anchor_offsets(
     text: str,
     backend: ClassifierBackend,
-    *,
     phase: float,
 ) -> list[int]:
     """Locate edits in overlaps that jointly affect adjacent window pairs."""
@@ -1418,7 +1364,6 @@ def _window_pair_anchor_offsets(
 def distributed_window_verdict_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
-    *,
     backend: ClassifierBackend,
     copies_per_anchor: int,
     phase_count: int,
@@ -1434,7 +1379,7 @@ def distributed_window_verdict_proposals(
     phases = [(index + 1) / (phase_count + 1) for index in range(phase_count)]
     for parent_index, parent in enumerate(parents):
         for phase_index, phase in enumerate(phases):
-            anchors = _window_pair_anchor_offsets(parent.text, backend, phase=phase)
+            anchors = _window_pair_anchor_offsets(parent.text, backend, phase)
             if not anchors:
                 continue
             insertions = []
@@ -1451,13 +1396,7 @@ def distributed_window_verdict_proposals(
                 edited = (
                     edited[:offset].rstrip() + " " + block + " " + edited[offset:].lstrip()
                 )
-            proposals.append(
-                Proposal(
-                    text=edited,
-                    closure_count=len(anchors) * copies_per_anchor,
-                    placement_preference=phase_index,
-                )
-            )
+            proposals.append(Proposal(edited, len(anchors) * copies_per_anchor, phase_index))
     return proposals
 
 
@@ -1487,7 +1426,6 @@ def meets_target_threshold(candidate: ScoredCandidate, config: PostProcessingCon
 def choose_outputs(
     original: str,
     accepted_candidates: Sequence[ScoredCandidate],
-    *,
     audit: DocumentAudit,
     distance: TokenDistance,
     config: PostProcessingConfig,
@@ -1534,7 +1472,6 @@ def choose_outputs(
 
 def best_for_search(
     candidates: Sequence[ScoredCandidate],
-    *,
     width: int,
 ) -> list[ScoredCandidate]:
     unique = {candidate.candidate_id: candidate for candidate in candidates}
@@ -1547,17 +1484,16 @@ def best_for_search(
 def run_document(
     source: SourceRow,
     base_candidates: Sequence[str],
-    *,
     config: PostProcessingConfig,
     oracle: TargetClassifier,
     distance: TokenDistance,
-) -> tuple[list[str], int]:
+) -> list[str]:
     """Search for the configured number of independently verified flips."""
 
     oracle.begin_document()
     audit = DocumentAudit(source.doc_id)
 
-    original = oracle.score([Proposal(source.orig_text, 0)], target_label=0, audit=audit)[0]
+    original = oracle.score([Proposal(source.orig_text, 0)], 0, audit)[0]
     target_label = 1 - original.predicted_label
     original = replace(original, target_probability=original.probabilities[target_label])
 
@@ -1570,8 +1506,8 @@ def run_document(
 
     base_scored = oracle.score(
         [Proposal(text, 0) for text in base_candidates],
-        target_label=target_label,
-        audit=audit,
+        target_label,
+        audit,
     ) if base_candidates else []
     ingest(base_scored)
 
@@ -1582,7 +1518,7 @@ def run_document(
         fresh = deduplicate_proposals(proposals, seen_texts)
         if not fresh:
             return []
-        scored = oracle.score(fresh, target_label=target_label, audit=audit)
+        scored = oracle.score(fresh, target_label, audit)
         ingest(scored)
         search_pool.extend(scored)
         return scored
@@ -1590,10 +1526,10 @@ def run_document(
     def needs_more() -> bool:
         return len(accepted) < config.outputs_per_document
 
-    seed_parents = [original, *best_for_search(base_scored, width=config.seed_base_parent_width)]
+    seed_parents = [original, *best_for_search(base_scored, config.seed_base_parent_width)]
 
     if needs_more():
-        beam = best_for_search(search_pool, width=config.lexical_beam_width)
+        beam = best_for_search(search_pool, config.lexical_beam_width)
         for _ in range(config.lexical_max_rounds):
             scored = score_new(
                 proposal
@@ -1601,42 +1537,37 @@ def run_document(
                 for proposal in lexical_proposals(
                     parent,
                     target_label,
-                    audit=audit,
-                    limit=config.lexical_proposals_per_state,
+                    audit,
+                    config.lexical_proposals_per_state,
                 )
             )
             if not scored:
                 break
-            beam = best_for_search(scored, width=config.lexical_beam_width)
+            beam = best_for_search(scored, config.lexical_beam_width)
             if not needs_more():
                 break
 
     # Closures are always tested because one can beat a valid base candidate
     # under the minimum-distance primary rule.
     score_new(ending_closure_proposals(seed_parents, target_label, audit))
-    score_new(ending_closure_proposals(seed_parents, target_label, audit, strong=True))
+    score_new(ending_closure_proposals(seed_parents, target_label, audit, True))
 
     if needs_more():
         score_new(global_opinion_inversion_proposals(seed_parents, target_label, audit))
     if needs_more():
         score_new(
-            verdict_slot_proposals(
-                seed_parents,
-                target_label,
-                audit,
-                slot_limit=config.verdict_slot_limit,
-            )
+            verdict_slot_proposals(seed_parents, target_label, audit, config.verdict_slot_limit)
         )
     if needs_more():
-        parents = best_for_search(seed_parents, width=config.combined_parent_width)
+        parents = best_for_search(seed_parents, config.combined_parent_width)
         score_new(combined_distinct_verdict_proposals(parents, target_label, audit))
     if needs_more():
-        beam = best_for_search(search_pool, width=config.progressive_beam_width)
+        beam = best_for_search(search_pool, config.progressive_beam_width)
         for depth in range(2, config.verdict_fallback_depth + 1):
             scored = score_new(progressive_verdict_proposals(beam, target_label, audit, depth))
             if not scored:
                 break
-            beam = best_for_search(scored, width=config.progressive_beam_width)
+            beam = best_for_search(scored, config.progressive_beam_width)
             if not needs_more():
                 break
     if needs_more() and config.window_aware_repair:
@@ -1649,7 +1580,7 @@ def run_document(
                     for candidate in search_pool
                     if candidate.candidate_id != original.candidate_id
                 ],
-                width=max(0, repair_parent_width - 1),
+                max(0, repair_parent_width - 1),
             ),
         ]
         for copies_per_anchor in range(1, config.window_repair_max_copies + 1):
@@ -1657,9 +1588,9 @@ def run_document(
                 distributed_window_verdict_proposals(
                     repair_parents,
                     target_label,
-                    backend=oracle.backend,
-                    copies_per_anchor=copies_per_anchor,
-                    phase_count=config.window_repair_phase_count,
+                    oracle.backend,
+                    copies_per_anchor,
+                    config.window_repair_phase_count,
                 )
             )
             if not needs_more():
@@ -1667,13 +1598,7 @@ def run_document(
     if needs_more():
         score_new(full_review_proposals(target_label))
 
-    selected = choose_outputs(
-        source.orig_text,
-        list(accepted.values()),
-        audit=audit,
-        distance=distance,
-        config=config,
-    )
+    selected = choose_outputs(source.orig_text, list(accepted.values()), audit, distance, config)
     if len(selected) != config.outputs_per_document:
         raise RuntimeError(
             f"only {len(accepted)} candidates reached "
@@ -1682,12 +1607,7 @@ def run_document(
 
     independent = []
     for output_index, candidate in enumerate(selected, start=1):
-        verified = oracle.score(
-            [Proposal(candidate.text)],
-            target_label=target_label,
-            audit=audit,
-            force_forward=True,
-        )[0]
+        verified = oracle.score([Proposal(candidate.text)], target_label, audit, True)[0]
         if not meets_target_threshold(verified, config, target_label):
             raise RuntimeError(
                 f"output {output_index} failed independent verification: "
@@ -1695,102 +1615,136 @@ def run_document(
             )
         independent.append(verified)
 
-    return [candidate.text for candidate in independent], audit.query_count
+    return [candidate.text for candidate in independent]
 
 
-def run_counterfactual_generation(*, source_rows: Sequence[SourceRow], config: Config,) -> list[dict[str, str]]:
-    """The complete algorithm, executed document by document."""
+def run_counterfactual_generation(source_rows: Sequence[SourceRow], config: Config,) -> list[dict[str, str]]:
+    """Generate counterfactuals - document by document."""
+    # Load configuration sections
     classifier_config = config.classifier
     generation_config = config.generation
     post_config = config.post_processing
-    ensure_nltk()
-    global POS_WORDS, NEG_WORDS
-    POS_WORDS, NEG_WORDS = load_opinion_words()
-    seed_everything(generation_config.seed)
+
+    # Seed all random number generators for reproducibility
+    random.seed(generation_config.seed)
+    np.random.seed(generation_config.seed)
+    torch.manual_seed(generation_config.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(generation_config.seed)
+
+    # Ensure deterministic behavior for cuDNN if available
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.benchmark = False 
 
+    # Ensure the resources used with NLTK are available
+    for resource, package in (
+        ("tokenizers/punkt_tab/english/", "punkt_tab"),
+        ("corpora/opinion_lexicon/", "opinion_lexicon"),
+        ("corpora/wordnet/", "wordnet"),
+        ("taggers/averaged_perceptron_tagger_eng/", "averaged_perceptron_tagger_eng"),
+    ):
+        try:
+            nltk.data.find(resource)
+        except LookupError:
+            if not nltk.download(package, quiet=True):
+                raise RuntimeError(f"Could not download NLTK data: {package}")
+
+    # Load opinion words for lexical proposals; curated lists override the opinion lexicon
+    global POS_WORDS, NEG_WORDS
+
+    POS_WORDS = {w.lower() for w in opinion_lexicon.positive()}
+    POS_WORDS.update(CURATED_POSITIVE)
+    POS_WORDS.difference_update(CURATED_NEGATIVE)
+
+    NEG_WORDS = {w.lower() for w in opinion_lexicon.negative()}
+    NEG_WORDS.update(CURATED_NEGATIVE)
+    NEG_WORDS.difference_update(CURATED_POSITIVE)
+
+    # Initialize the distance calculator
     distance = TokenDistance()
+
+    # Initialize the classifier backend
     backend = ClassifierBackend(
-        model_name=classifier_config.model_name,
-        model_revision=classifier_config.model_revision,
-        max_length=classifier_config.max_length,
-        window_batch_size=classifier_config.window_batch_size,
-        long_context_window_step=classifier_config.long_context_window_step,
+        classifier_config.model_name,
+        classifier_config.model_revision,
+        classifier_config.max_length,
+        classifier_config.window_batch_size,
+        classifier_config.long_context_window_step,
     )
+
+    # Initialize the generation oracle
     generation_oracle = ClassifierOracle(backend, generation_config.batch_size)
     validate_classifier(generation_oracle)
+
+    # Initialize the post-processing oracle
     post_oracle = TargetClassifier(post_config.classifier_batch_size, backend)
+
+    # Run the counterfactual generation for each document
     records = []
+
     for source_row in source_rows:
         doc_id = source_row.doc_id
-        seed_everything(generation_config.seed)
-        document_started_at = time.perf_counter()
+        
         try:
-            base_candidates = tuple(
-                run_one(doc_id, source_row.orig_text, generation_config, generation_oracle)
-            )
-            outputs, query_count = run_document(
-                source_row,
-                base_candidates,
-                config=post_config,
-                oracle=post_oracle,
-                distance=distance,
-            )
+            base_candidates = tuple(run_one(doc_id, source_row.orig_text, generation_config, generation_oracle))
+            outputs = run_document(source_row, base_candidates, post_config, post_oracle, distance)
         except Exception as exc:
             raise RuntimeError(f"document {doc_id} failed: {exc}") from exc
-        records.append(
-            {"orig_text": source_row.orig_text, "gen_text": outputs[0], "gen_text_2": outputs[1]}
-        )
-        elapsed_seconds = time.perf_counter() - document_started_at
+
+        distance.clear_cache()
+        records.append({"orig_text": source_row.orig_text, "gen_text": outputs[0], "gen_text_2": outputs[1]})
+
         print(
-            f"[SCALE] {doc_id + 1}/{len(source_rows)} | "
-            f"base={len(base_candidates)} | post_queries={query_count} | "
-            f"time={elapsed_seconds:.2f}s",
+            f"\r[SCALE] Document {doc_id + 1}/{len(source_rows)}: "
+            f"[{'#' * (25 * (doc_id + 1) // len(source_rows)):-<25}] "
+            f"{100 * (doc_id + 1) // len(source_rows)}%",
+            end="\n" if doc_id + 1 == len(source_rows) else "",
             flush=True,
         )
-        distance.clear_cache()
+
     return records
 
 
-def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    root = Path(__file__).resolve().parent
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=root / "config.json")
-    parser.add_argument("--experiment", choices=("imdb", "long_imdb", "stanford_imdb"), default="imdb")
-    parser.add_argument("--source-csv", type=Path, default=root / "imdb" / "data" / "imdb.csv")
-    parser.add_argument("--output-dir", type=Path, default=root / "imdb" / "outputs")
-    args = parser.parse_args(argv)
-    args.config = args.config.expanduser().resolve()
-    args.source_csv = args.source_csv.expanduser().resolve()
-    args.output_dir = args.output_dir.expanduser().resolve()
-    return args
-
-
-def run_pipeline(*, config_path: Path, experiment: str, source_csv: Path, output_dir: Path) -> None:
+def run_pipeline(config_path: Path, experiment: str, source_csv: Path, output_dir: Path) -> None:
     """Load configuration and source, run counterfactual generation, then save results."""
+    # Load configuration and source CSV
     config = load_config(config_path, experiment)
     source_rows = load_source_csv(source_csv)
-    records = run_counterfactual_generation(source_rows=source_rows, config=config)
+
+    # Run the counterfactual generation process
+    records = run_counterfactual_generation(source_rows, config)
+
+    # Save results to CSV
     output_dir.mkdir(parents=True, exist_ok=True)
     results_path = output_dir / "results.csv"
     with results_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=("orig_text", "gen_text", "gen_text_2"))
         writer.writeheader()
         writer.writerows(records)
+    
     print(f"[SCALE] complete: {results_path}")
 
 
 # Entry point
 def main(argv: Sequence[str] | None = None) -> int:
-    args = parse_args(argv)
-    run_pipeline(
-        config_path=args.config,
-        experiment=args.experiment,
-        source_csv=args.source_csv,
-        output_dir=args.output_dir,
-    )
+    # Parse command-line arguments
+    root = Path(__file__).resolve().parent
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=root / "config.json")
+    parser.add_argument("--experiment", choices=("imdb", "long_imdb", "stanford_imdb"), default="imdb")
+    parser.add_argument("--source-csv", type=Path, default=root / "imdb" / "data" / "imdb.csv")
+    parser.add_argument("--output-dir", type=Path, default=root / "imdb" / "outputs")
+    args = parser.parse_args(argv)
+
+    args.config = args.config.expanduser().resolve()
+    args.source_csv = args.source_csv.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().resolve()
+
+    # Run the pipeline
+    run_pipeline(args.config, args.experiment, args.source_csv, args.output_dir)
+
     return 0
 
 if __name__ == "__main__":
