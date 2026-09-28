@@ -39,30 +39,19 @@
     "seed_base_parent_width": 3,
     "combined_parent_width": 4,
     "progressive_beam_width": 3,
-    "window_aware_repair": false,
-    "require_sentiment_consistency": true,
-    "vader_compound_margin": 0.2
+    "window_aware_repair": false
   },
   "experiments": {
-    "imdb": {
-      "post_processing": {
-        "require_sentiment_consistency": false
-      }
-    },
+    "imdb": {},
     "long_imdb": {
       "post_processing": {
         "target_probability_threshold": 0.5,
-        "require_sentiment_consistency": false,
         "window_aware_repair": true,
         "window_repair_parent_width": 3,
         "window_repair_max_copies": 6,
         "window_repair_phase_count": 5
       }
     },
-    "stanford_imdb": {
-      "post_processing": {
-        "require_sentiment_consistency": false
-      }
-    }
+    "stanford_imdb": {}
   }
 }

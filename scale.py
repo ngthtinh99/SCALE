@@ -24,7 +24,6 @@ import torch
 import torch.nn.functional as F
 from nltk.corpus import opinion_lexicon
 from nltk.corpus import wordnet as wn
-from nltk.sentiment import SentimentIntensityAnalyzer
 from nltk.tokenize import sent_tokenize
 from rapidfuzz.distance import Levenshtein
 from spacy.lang.en import English
@@ -215,7 +214,6 @@ def ensure_nltk() -> None:
         ("corpora/opinion_lexicon/", "opinion_lexicon"),
         ("corpora/wordnet/", "wordnet"),
         ("taggers/averaged_perceptron_tagger_eng/", "averaged_perceptron_tagger_eng"),
-        ("sentiment/vader_lexicon/vader_lexicon.txt", "vader_lexicon"),
     ):
         try:
             nltk.data.find(resource)
@@ -1085,18 +1083,6 @@ class TokenDistance:
         self._distances.clear()
 
 
-class LocalSentimentConsistency:
-    """VADER guard used when choosing the primary counterfactual."""
-
-    def __init__(self, margin: float) -> None:
-        self._analyzer = SentimentIntensityAnalyzer()
-        self.margin = margin
-
-    def is_consistent(self, text: str, target_label: int) -> bool:
-        compound = float(self._analyzer.polarity_scores(text)["compound"])
-        return (compound if target_label == 1 else -compound) >= self.margin
-
-
 @dataclass(frozen=True)
 class Proposal:
     text: str
@@ -1120,7 +1106,6 @@ class DocumentAudit:
         self.doc_id = doc_id
         self._text_to_id: dict[str, str] = {}
         self._metadata: dict[str, dict[str, Any]] = {}
-        self.sentiment: dict[str, bool] = {}
         self.query_count = 0
 
     def register(self, proposal: Proposal) -> str:
@@ -1508,17 +1493,6 @@ def meets_target_threshold(candidate: ScoredCandidate, config: PostProcessingCon
     )
 
 
-def primary_is_eligible(
-    candidate: ScoredCandidate,
-    audit: DocumentAudit,
-    config: PostProcessingConfig,
-) -> bool:
-    return (
-        not config.require_sentiment_consistency
-        or audit.sentiment.get(candidate.candidate_id) is True
-    )
-
-
 def choose_outputs(
     original: str,
     accepted_candidates: Sequence[ScoredCandidate],
@@ -1529,8 +1503,7 @@ def choose_outputs(
 ) -> list[ScoredCandidate]:
     unique = {candidate.candidate_id: candidate for candidate in accepted_candidates}
     pool = list(unique.values())
-    primary_pool = [candidate for candidate in pool if primary_is_eligible(candidate, audit, config)]
-    if not primary_pool:
+    if not pool:
         return []
     original_distances = {}
 
@@ -1550,7 +1523,7 @@ def choose_outputs(
             candidate.candidate_id,
         )
 
-    selected = [min(primary_pool, key=primary_key)]
+    selected = [min(pool, key=primary_key)]
     remaining = [candidate for candidate in pool if candidate.candidate_id != selected[0].candidate_id]
     while remaining and len(selected) < config.outputs_per_document:
         def diversity_key(candidate: ScoredCandidate) -> tuple[int, int, float, str]:
@@ -1587,7 +1560,6 @@ def run_document(
     config: PostProcessingConfig,
     oracle: TargetClassifier,
     distance: TokenDistance,
-    sentiment: LocalSentimentConsistency | None,
 ) -> tuple[list[str], int]:
     """Search for the configured number of independently verified flips."""
 
@@ -1598,19 +1570,10 @@ def run_document(
     target_label = 1 - original.predicted_label
     original = replace(original, target_probability=original.probabilities[target_label])
 
-    def annotate(candidate: ScoredCandidate) -> None:
-        if sentiment is not None:
-            audit.sentiment[candidate.candidate_id] = sentiment.is_consistent(
-                candidate.text, target_label
-            )
-
-    annotate(original)
-
     accepted = {}
 
     def ingest(candidates: Sequence[ScoredCandidate]) -> None:
         for candidate in candidates:
-            annotate(candidate)
             if meets_target_threshold(candidate, config, target_label):
                 accepted[candidate.candidate_id] = candidate
 
@@ -1634,13 +1597,7 @@ def run_document(
         return scored
 
     def needs_more() -> bool:
-        return (
-            len(accepted) < config.outputs_per_document
-            or not any(
-                primary_is_eligible(candidate, audit, config)
-                for candidate in accepted.values()
-            )
-        )
+        return len(accepted) < config.outputs_per_document
 
     seed_parents = [original, *best_for_search(base_scored, width=config.seed_base_parent_width)]
 
@@ -1771,11 +1728,6 @@ def run_counterfactual_generation(
         torch.backends.cudnn.benchmark = False
 
     distance = TokenDistance()
-    sentiment = (
-        LocalSentimentConsistency(post_config.vader_compound_margin)
-        if post_config.require_sentiment_consistency
-        else None
-    )
     backend = ClassifierBackend(
         model_name=classifier_config.model_name,
         model_revision=classifier_config.model_revision,
@@ -1801,7 +1753,6 @@ def run_counterfactual_generation(
                 config=post_config,
                 oracle=post_oracle,
                 distance=distance,
-                sentiment=sentiment,
             )
         except Exception as exc:
             raise RuntimeError(f"document {doc_id} failed: {exc}") from exc
