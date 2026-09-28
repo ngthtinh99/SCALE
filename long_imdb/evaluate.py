@@ -20,10 +20,6 @@ from typing import Any, Sequence
 
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_SOURCE = ROOT / "data" / "imdb_long.csv"
-DEFAULT_SCALE_RESULTS = ROOT / "outputs" / "results.csv"
-DEFAULT_CONFIG = ROOT.parent / "config.json"
-DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "evaluation"
 EXPERIMENT_NAME = "long_imdb"
 CONFIG_SECTIONS = ("classifier", "generation", "post_processing")
 PAIRED_BOOTSTRAP_REPLICATES = 10_000
@@ -301,7 +297,7 @@ def _import_huggingface_evaluate() -> Any:
     saved_path = list(sys.path)
     try:
         sys.path[:] = [
-            entry for entry in sys.path if Path(entry or ".").resolve() != ROOT.resolve()
+            entry for entry in sys.path if Path(entry or ".").resolve() != ROOT
         ]
         module = importlib.import_module("evaluate")
     finally:
@@ -456,8 +452,8 @@ def evaluate(
         methods.append((method, [row.baseline_outputs[column] for row in source]))
 
     classifier = IFlipMajorityClassifier(
-        model_name=str(classifier_settings["model_name"]),
-        revision=str(classifier_settings["model_revision"]),
+        model_name=classifier_settings["model_name"],
+        revision=classifier_settings["model_revision"],
         device=device,
     )
     original_predictions, source_ties = classifier.predict(originals)
@@ -547,7 +543,7 @@ def evaluate(
     summary_payload = {
         "schema_version": "scale-long-imdb-comparison-v3",
         "source": {
-            "path": str(source_path.resolve()),
+            "path": str(source_path),
             "documents": len(source),
             "selection": (
                 f"the {len(source)} reviews longer than 512 BERT input tokens among "
@@ -555,11 +551,11 @@ def evaluate(
             ),
         },
         "scale_results": {
-            "path": str(scale_results_path.resolve()),
+            "path": str(scale_results_path),
         },
         "protocol": {
             "classifier": classifier_settings["model_name"],
-            "classifier_revision": classifier_settings.get("model_revision"),
+            "classifier_revision": classifier_settings["model_revision"],
             "tokenizer_use_fast": True,
             "window_size": WINDOW_SIZE,
             "stride": WINDOW_STEP,
@@ -609,11 +605,16 @@ def evaluate(
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-csv", type=Path, default=DEFAULT_SOURCE)
-    parser.add_argument("--scale-results", type=Path, default=DEFAULT_SCALE_RESULTS)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    return parser.parse_args(argv)
+    parser.add_argument("--source-csv", type=Path, default=ROOT / "data" / "imdb_long.csv")
+    parser.add_argument("--scale-results", type=Path, default=ROOT / "outputs" / "results.csv")
+    parser.add_argument("--config", type=Path, default=ROOT.parent / "config.json")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "outputs" / "evaluation")
+    args = parser.parse_args(argv)
+    args.source_csv = args.source_csv.expanduser().resolve()
+    args.scale_results = args.scale_results.expanduser().resolve()
+    args.config = args.config.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().resolve()
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:

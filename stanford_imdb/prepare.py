@@ -14,9 +14,6 @@ from pathlib import Path
 from typing import Any
 
 
-ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG = ROOT.parent / "config.json"
-DEFAULT_OUTPUT = ROOT / "data" / "stanford_imdb.csv"
 LENGTH_BINS = ("513-1024", "1025-2048", ">2048")
 SPLITS = ("train", "test")
 LABELS = {"neg": 0, "pos": 1}
@@ -59,9 +56,8 @@ def length_bin(token_count: int) -> str | None:
     return ">2048"
 
 
-def load_classifier_spec(config_path: Path | str) -> ClassifierSpec:
-    path = Path(config_path).expanduser()
-    classifier = json.loads(path.read_text(encoding="utf-8"))["classifier"]
+def load_classifier_spec(config_path: Path) -> ClassifierSpec:
+    classifier = json.loads(config_path.read_text(encoding="utf-8"))["classifier"]
     model_name = classifier["model_name"].strip()
     revision = classifier["model_revision"].strip()
     if not model_name or not revision:
@@ -85,12 +81,11 @@ def load_tokenizer(spec: ClassifierSpec) -> Any:
     return tokenizer
 
 
-def resolve_dataset_root(path: Path | str) -> Path:
-    candidate = Path(path).expanduser().resolve()
-    for root in (candidate, candidate / "aclImdb"):
+def resolve_dataset_root(path: Path) -> Path:
+    for root in (path, path / "aclImdb"):
         if all((root / split).is_dir() for split in SPLITS):
             return root
-    raise ValueError(f"{candidate} is not an extracted aclImdb directory")
+    raise ValueError(f"{path} is not an extracted aclImdb directory")
 
 
 def validate_filename(path: Path, label_name: str) -> None:
@@ -177,10 +172,9 @@ def stratified_sample(
     return selected
 
 
-def write_csv(path: Path | str, reviews: Sequence[Review]) -> Path:
-    output = Path(path).expanduser().resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("w", encoding="utf-8", newline="") as handle:
+def write_csv(path: Path, reviews: Sequence[Review]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(OUTPUT_COLUMNS)
         for doc_id, review in enumerate(reviews):
@@ -188,13 +182,12 @@ def write_csv(path: Path | str, reviews: Sequence[Review]) -> Path:
                 doc_id, review.text, review.label, review.split,
                 review.relative_path, review.bert_tokens, review.length_bin,
             ])
-    return output
 
 
 def prepare(
-    acl_imdb_dir: Path | str,
-    output_csv: Path | str,
-    config_path: Path | str,
+    acl_imdb_dir: Path,
+    output_csv: Path,
+    config_path: Path,
     sample_per_bin: int,
     seed: int,
 ) -> dict[str, Any]:
@@ -202,11 +195,11 @@ def prepare(
     dataset_root = resolve_dataset_root(acl_imdb_dir)
     eligible = collect_long_reviews(dataset_root, load_tokenizer(spec))
     selected = stratified_sample(eligible, sample_per_bin, seed)
-    output = write_csv(output_csv, selected)
+    write_csv(output_csv, selected)
 
     return {
         "dataset_root": str(dataset_root),
-        "output_csv": str(output),
+        "output_csv": str(output_csv),
         "scanned_reviews": 50_000,
         "long_candidates": len(eligible),
         "long_candidates_by_bin": dict(Counter(review.length_bin for review in eligible)),
@@ -221,13 +214,18 @@ def prepare(
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("acl_imdb_dir", type=Path)
-    parser.add_argument("--output-csv", type=Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--output-csv", type=Path, default=root / "data" / "stanford_imdb.csv")
+    parser.add_argument("--config", type=Path, default=root.parent / "config.json")
     parser.add_argument("--sample-per-bin", type=int, default=256)
     parser.add_argument("--seed", type=int, default=20260723)
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.acl_imdb_dir = args.acl_imdb_dir.expanduser().resolve()
+    args.output_csv = args.output_csv.expanduser().resolve()
+    args.config = args.config.expanduser().resolve()
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:

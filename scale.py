@@ -1,4 +1,4 @@
-"""SCALE (Shapley-based Counterfactual Attribution for Long-text Editing) - Generating Counterfactuals."""
+"""SCALE (Shapley-based Counterfactual Attribution for Long-text Editing) for Generating Counterfactuals."""
 
 # Import standard libraries
 from __future__ import annotations
@@ -14,8 +14,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Iterable, Sequence
-
+from typing import Iterable, Sequence
 
 # Import third-party libraries
 import nltk
@@ -30,14 +29,6 @@ from spacy.lang.en import English
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 
-# Shared configurations
-ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG = ROOT / "config.json"
-DEFAULT_SOURCE = ROOT / "imdb" / "data" / "imdb.csv"
-DEFAULT_OUTPUT_DIR = ROOT / "imdb" / "outputs"
-EXPERIMENTS = ("imdb", "long_imdb", "stanford_imdb")
-
-
 # Pipeline configurations
 ClassifierConfig = GenerationConfig = PostProcessingConfig = SimpleNamespace
 
@@ -48,9 +39,9 @@ class Config:
     generation: GenerationConfig
     post_processing: PostProcessingConfig
 
-def load_config(path: Path | str = DEFAULT_CONFIG, experiment: str = "imdb") -> Config:
+def load_config(path: Path, experiment: str) -> Config:
     """Load and merge three config sections with experiment overrides."""
-    value = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    value = json.loads(path.read_text(encoding="utf-8"))
     profile = value["experiments"][experiment]
     settings = {
         name: value[name] | profile.get(name, {})
@@ -88,8 +79,8 @@ class ClassifierBackend:
         model_name: str,
         model_revision: str,
         max_length: int,
-        window_batch_size: int = 32,
-        long_context_window_step: int = 256,
+        window_batch_size: int,
+        long_context_window_step: int,
     ):
         self.model_name = model_name
         self.model_revision = model_revision
@@ -790,7 +781,7 @@ def greedy_verified_candidates(
     seed: int,
 ) -> list[str]:
     """Classifier-guided lexical search; returns only verified label flips."""
-    priority = list(dict.fromkeys(int(index) for index in top_indices))
+    priority = list(dict.fromkeys(top_indices))
     accepted = []
     attempts = max(cfg.diversity_size * cfg.greedy_attempt_multiplier, cfg.greedy_min_attempts)
     for run in range(attempts):
@@ -902,7 +893,7 @@ def run_one(
         cfg.seed + doc_id,
         neutral_sentences=neutral_sentences,
         max_evaluations=(
-            int(cfg.long_context_max_shapley_evaluations) if long_context else None
+            cfg.long_context_max_shapley_evaluations if long_context else None
         ),
     )
     top_indices = select_top_sentences(
@@ -1105,7 +1096,7 @@ class DocumentAudit:
     def __init__(self, doc_id: int) -> None:
         self.doc_id = doc_id
         self._text_to_id: dict[str, str] = {}
-        self._metadata: dict[str, dict[str, Any]] = {}
+        self._metadata: dict[str, dict[str, int]] = {}
         self.query_count = 0
 
     def register(self, proposal: Proposal) -> str:
@@ -1118,13 +1109,13 @@ class DocumentAudit:
         metadata = self._metadata[candidate_id]
         if proposal.closure_count is not None:
             metadata["closure_count"] = max(
-                int(metadata.get("closure_count", 0)), proposal.closure_count
+                metadata.get("closure_count", 0), proposal.closure_count
             )
         if proposal.placement_preference is not None:
             metadata["placement_preference"] = proposal.placement_preference
         return candidate_id
 
-    def metadata(self, candidate_id: str) -> dict[str, Any]:
+    def metadata(self, candidate_id: str) -> dict[str, int]:
         return self._metadata[candidate_id]
 
 
@@ -1182,7 +1173,7 @@ class TargetClassifier:
             scored.append(
                 ScoredCandidate(
                     candidate_id, proposal.text, probs,
-                    int(probs[1] > probs[0]), float(probs[target_label]),
+                    int(probs[1] > probs[0]), probs[target_label],
                 )
             )
         audit.query_count += len(proposals)
@@ -1239,7 +1230,7 @@ def global_opinion_inversion_proposals(
 
 
 def candidate_closure_count(candidate: ScoredCandidate, audit: DocumentAudit) -> int:
-    return int(audit.metadata(candidate.candidate_id).get("closure_count", 0))
+    return audit.metadata(candidate.candidate_id).get("closure_count", 0)
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:
@@ -1390,7 +1381,7 @@ def _window_pair_anchor_offsets(
     overlap = backend.max_length - backend.long_context_window_step
     if overlap <= 0:
         raise ValueError("window-aware repair requires window step smaller than window size")
-    first_anchor = backend.long_context_window_step + int(round(overlap * phase))
+    first_anchor = backend.long_context_window_step + round(overlap * phase)
     token_anchors = list(
         range(first_anchor, payload_token_count, 2 * backend.long_context_window_step)
     )
@@ -1407,7 +1398,7 @@ def _window_pair_anchor_offsets(
     if window_count % 2 == 1:
         final_start = (window_count - 1) * backend.long_context_window_step
         final_width = max(1, total_token_count - final_start)
-        final_anchor = final_start + int(round(final_width * phase))
+        final_anchor = final_start + round(final_width * phase)
         # Payload indices omit the leading special token used by BERT.
         final_anchor -= min(1, special_token_count)
         token_anchors.append(min(payload_token_count - 1, max(0, final_anchor)))
@@ -1419,7 +1410,7 @@ def _window_pair_anchor_offsets(
         if offsets is not None and token_index < len(offsets):
             target_offset = int(offsets[token_index][0])
         else:
-            target_offset = int(round(len(text) * token_index / payload_token_count))
+            target_offset = round(len(text) * token_index / payload_token_count)
         char_anchors.append(_nearest_sentence_boundary(text, target_offset))
     return list(dict.fromkeys(char_anchors))
 
@@ -1515,7 +1506,7 @@ def choose_outputs(
 
     def primary_key(candidate: ScoredCandidate) -> tuple[int, int, float, str]:
         metadata = audit.metadata(candidate.candidate_id)
-        placement_preference = int(metadata.get("placement_preference", 10))
+        placement_preference = metadata.get("placement_preference", 10)
         return (
             original_distance(candidate),
             placement_preference,
@@ -1707,14 +1698,7 @@ def run_document(
     return [candidate.text for candidate in independent], audit.query_count
 
 
-RESULTS_FIELDS = ("orig_text", "gen_text", "gen_text_2")
-
-
-def run_counterfactual_generation(
-    *,
-    source_rows: Sequence[SourceRow],
-    config: Config,
-) -> list[dict[str, str]]:
+def run_counterfactual_generation(*, source_rows: Sequence[SourceRow], config: Config,) -> list[dict[str, str]]:
     """The complete algorithm, executed document by document."""
     classifier_config = config.classifier
     generation_config = config.generation
@@ -1771,42 +1755,30 @@ def run_counterfactual_generation(
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--experiment", choices=EXPERIMENTS, default="imdb")
-    parser.add_argument("--source-csv", type=Path, default=DEFAULT_SOURCE)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    return parser.parse_args(argv)
+    parser.add_argument("--config", type=Path, default=root / "config.json")
+    parser.add_argument("--experiment", choices=("imdb", "long_imdb", "stanford_imdb"), default="imdb")
+    parser.add_argument("--source-csv", type=Path, default=root / "imdb" / "data" / "imdb.csv")
+    parser.add_argument("--output-dir", type=Path, default=root / "imdb" / "outputs")
+    args = parser.parse_args(argv)
+    args.config = args.config.expanduser().resolve()
+    args.source_csv = args.source_csv.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().resolve()
+    return args
 
 
-def run_pipeline(
-    *,
-    config_path: Path | str = DEFAULT_CONFIG,
-    experiment: str = "imdb",
-    source_csv: Path | str = DEFAULT_SOURCE,
-    output_dir: Path | str = DEFAULT_OUTPUT_DIR,
-) -> None:
+def run_pipeline(*, config_path: Path, experiment: str, source_csv: Path, output_dir: Path) -> None:
     """Load configuration and source, run counterfactual generation, then save results."""
-    # Resolve paths
-    resolved_config = Path(config_path).expanduser().resolve()
-    resolved_source = Path(source_csv).expanduser().resolve()
-    resolved_output = Path(output_dir).expanduser().resolve()
-
-    # Load configuration and source
-    config = load_config(resolved_config, experiment)
-    source_rows = load_source_csv(resolved_source)
-    
-    # Run counterfactual generation
+    config = load_config(config_path, experiment)
+    source_rows = load_source_csv(source_csv)
     records = run_counterfactual_generation(source_rows=source_rows, config=config)
-
-    # Save results
-    resolved_output.mkdir(parents=True, exist_ok=True)
-    results_path = resolved_output / "results.csv"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    results_path = output_dir / "results.csv"
     with results_path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=RESULTS_FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=("orig_text", "gen_text", "gen_text_2"))
         writer.writeheader()
         writer.writerows(records)
-
     print(f"[SCALE] complete: {results_path}")
 
 
@@ -1820,7 +1792,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         output_dir=args.output_dir,
     )
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

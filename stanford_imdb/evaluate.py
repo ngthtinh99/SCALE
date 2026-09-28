@@ -21,9 +21,6 @@ PROJECT_ROOT = ROOT.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-DEFAULT_RESULTS = ROOT / "outputs" / "results.csv"
-DEFAULT_CONFIG = PROJECT_ROOT / "config.json"
-DEFAULT_OUTPUT_DIR = ROOT / "outputs" / "evaluation"
 OUTPUT_COLUMNS = ("gen_text", "gen_text_2")
 LENGTH_BINS = ("513-1024", "1025-2048", ">2048")
 INVALID_GENERATIONS = frozenset(("", "-1", "-1.0"))
@@ -331,11 +328,7 @@ def evaluate(
 ) -> tuple[Path, Path]:
     from scale import ClassifierBackend, TokenDistance, load_config
 
-    results_path = results_csv.expanduser().resolve()
-    manifest_path = manifest_csv.expanduser().resolve()
-    config_path = config_path.expanduser().resolve()
-    output_dir = output_dir.expanduser().resolve()
-    rows, metadata = load_inputs(results_path, manifest_path)
+    rows, metadata = load_inputs(results_csv, manifest_csv)
     config = load_config(config_path, experiment="stanford_imdb")
     classifier = config.classifier
     if classifier.max_length != 512:
@@ -485,9 +478,9 @@ def evaluate(
     }
     summary = {
         "schema_version": "scale-long-eval-v3",
-        "results_csv": str(results_path),
+        "results_csv": str(results_csv),
         "config": str(config_path),
-        "manifest_csv": str(manifest_path),
+        "manifest_csv": str(manifest_csv),
         "output_columns": list(OUTPUT_COLUMNS),
         "primary_output_column": primary_column,
         "documents": len(rows),
@@ -576,11 +569,16 @@ def print_report(summary: Mapping[str, Any]) -> None:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", type=Path, default=DEFAULT_RESULTS)
+    parser.add_argument("--csv", type=Path, default=ROOT / "outputs" / "results.csv")
     parser.add_argument("--manifest-csv", type=Path, required=True)
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    return parser.parse_args(argv)
+    parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "config.json")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "outputs" / "evaluation")
+    args = parser.parse_args(argv)
+    args.csv = args.csv.expanduser().resolve()
+    args.manifest_csv = args.manifest_csv.expanduser().resolve()
+    args.config = args.config.expanduser().resolve()
+    args.output_dir = args.output_dir.expanduser().resolve()
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
