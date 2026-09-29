@@ -1,0 +1,5 @@
+length_bin,source_split,documents,source_accuracy,min_tokens,max_tokens
+1025-2048,test,9,0.8888888888888888,1051,1443
+1025-2048,train,23,0.8260869565217391,1029,1502
+>2048,test,4,0.25,2293,3157
+>2048,train,7,1.0,2102,3127

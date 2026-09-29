@@ -1,0 +1,16 @@
+{
+  "documents": 43,
+  "config": "/content/drive/MyDrive/SCALE/config.json",
+  "classifier": {
+    "model_name": "textattack/bert-base-uncased-imdb",
+    "model_revision": "c70b9f391af2067f7eff69a03940218bba9b8d39",
+    "max_length": 512
+  },
+  "target_policy": "opposite configured full-document original prediction",
+  "scope": "Frozen outputs; invalid candidates count as failures.",
+  "notes": [
+    "BERT lengths include special tokens; edit positions use payload token IDs.",
+    "CEval edit metrics use SCALE TokenDistance tokens and one optimal Levenshtein alignment.",
+    "No-edit candidates have zero profiles; invalid candidates have no edit profiles."
+  ]
+}

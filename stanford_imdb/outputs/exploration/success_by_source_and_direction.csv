@@ -1,0 +1,5 @@
+group,n,valid,successes,success_rate,wilson_low,wilson_high
+source correctly classified,35,35,35,1.0,0.9010990076755959,0.9999999999999999
+source misclassified,8,8,8,1.0,0.6755924351161198,1.0
+negative → positive,26,26,26,1.0,0.8712710781407846,1.0
+positive → negative,17,17,17,1.0,0.8156818649911483,1.0

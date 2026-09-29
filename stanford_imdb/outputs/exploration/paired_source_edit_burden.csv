@@ -1,0 +1,3 @@
+population,n,median_exact_token_edit_distance_second_minus_primary,median_aligned_token_retention_ratio_second_minus_primary,median_generated_to_original_length_ratio_second_minus_primary
+both valid,43,26.0,0.0,0.020964360587002018
+both successful,43,26.0,0.0,0.020964360587002018

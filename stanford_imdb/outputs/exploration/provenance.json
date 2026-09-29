@@ -1,0 +1,24 @@
+{
+  "fingerprint": {
+    "files": {
+      "/content/drive/MyDrive/SCALE/stanford_imdb/data/stanford_imdb.csv": "da86f90632c9c5df6362ccbe798c8b12fc55dc75f2b3c4221c461cc17d3a2214",
+      "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/results.csv": "55f2ae0d9857aba4c1026ad2933f80ab886fee94bd97889e26fd299f232ddd8b",
+      "/content/drive/MyDrive/SCALE/config.json": "037100d71f9141e65436335269a5743ef8c40385c1962e80cc8975fbd947f738",
+      "/content/drive/MyDrive/SCALE/scale.py": "a7aa4cc4b6dab673acfdb2f205d17f2449da620958253a8ba963e68cdbc109e7",
+      "/content/drive/MyDrive/SCALE/requirements.txt": "3d0091a02b14f2016f185c5e3dc5ee98930e30beecc28224fc661494bbfe181a",
+      "/content/drive/MyDrive/SCALE/stanford_imdb/evaluate.py": "ae542c374585bbc11e9fda0866046665cb6473b92a97976ed64a839eebe6b879",
+      "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/text_diagnostics.py": "506d89af376f148e0e0e6d22c937be8a0b791cc02798abf642dee86e7b6e6ad9"
+    },
+    "schema": "stanford-text-exploration-v2"
+  },
+  "artifact_hashes": {
+    "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/exploration_records.csv": "83f77ab367b21bc6ab942d4345a57f04fa6370503aa1c87930a056845c86118f",
+    "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/edit_operations.csv": "41dd10c39bb78afd5bd557ffcbb7e9acea2857be2e15a91505580247198ea478",
+    "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/edit_profile.csv": "963e7f3888b338d0f7d93ea5b77604aa7681347fe31395231b895b3c64238d0f",
+    "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/pair_records.csv": "175b975f2dda72289046e70b0c8194a39df573534013ebd84a82126ca167ac0e",
+    "/content/drive/MyDrive/SCALE/stanford_imdb/outputs/exploration/analysis_metadata.json": "b46cf56ba2a84e7fc2fd3a0f7ce47508a9582bc4ef7fd0aeed6aa13b59f51908"
+  },
+  "evaluation_utc": "2026-09-29T11:07:54.303780+00:00",
+  "analysis_seed": 20260723,
+  "note": "Evaluation provenance; generation settings cannot be recovered from results.csv."
+}
