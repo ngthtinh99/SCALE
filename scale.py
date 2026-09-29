@@ -1595,7 +1595,7 @@ def run_counterfactual_generation(source_rows: Sequence[SourceRow], config: Conf
     # Ensure deterministic behavior for cuDNN if available
     if hasattr(torch.backends, "cudnn"):
         torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False 
+        torch.backends.cudnn.benchmark = False
 
     # Ensure the resources used with NLTK are available
     for resource, package in (

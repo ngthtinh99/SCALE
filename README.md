@@ -65,9 +65,8 @@ The input dataset `long_imdb/data/imdb_long.csv` consists of reviews exceeding 5
 
 Use the notebook `stanford_imdb/SCALE_STANFORD_IMDB.ipynb` to run SCALE on the Stanford IMDb dataset.
 
-The input dataset `stanford_imdb/data/stanford_imdb.csv` is prepared from 50,000 labeled Stanford IMDb reviews [[3]](#ref-imdb), and only reviews longer than 512 tokens are retained using the notebook `stanford_imdb/data/prepare.ipynb`. A fixed sample of 523 reviews is used for the experiments:
-* 256 reviews with lengths between 513 and 1,024 tokens, balanced across labels;
-* 256 reviews with lengths between 1,025 and 2,048 tokens, also balanced across labels; and
+The input dataset `stanford_imdb/data/stanford_imdb.csv` is prepared from 50,000 labeled Stanford IMDb reviews [[3]](#ref-imdb), and only reviews longer than 1,024 BERT tokens (including special tokens) are retained using the notebook `stanford_imdb/data/prepare.ipynb`. A fixed sample of 43 reviews is used for the experiments:
+* 32 reviews with lengths between 1,025 and 2,048 tokens, balanced across labels (16 per label); and
 * all 11 reviews longer than 2,048 tokens.
 
 ## References

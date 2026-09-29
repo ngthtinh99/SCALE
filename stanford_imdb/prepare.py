@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 
-LENGTH_BINS = ("513-1024", "1025-2048", ">2048")
+LENGTH_BINS = ("1025-2048", ">2048")
 SPLITS = ("train", "test")
 LABELS = {"neg": 0, "pos": 1}
 EXPECTED_FILES_PER_LABEL = 12_500
@@ -47,10 +47,8 @@ class Review:
 
 
 def length_bin(token_count: int) -> str | None:
-    if token_count <= 512:
-        return None
     if token_count <= 1024:
-        return "513-1024"
+        return None
     if token_count <= 2048:
         return "1025-2048"
     return ">2048"
@@ -219,7 +217,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("acl_imdb_dir", type=Path)
     parser.add_argument("--output-csv", type=Path, default=root / "data" / "stanford_imdb.csv")
     parser.add_argument("--config", type=Path, default=root.parent / "config.json")
-    parser.add_argument("--sample-per-bin", type=int, default=256)
+    parser.add_argument("--sample-per-bin", type=int, default=32)
     parser.add_argument("--seed", type=int, default=20260723)
     args = parser.parse_args(argv)
     args.acl_imdb_dir = args.acl_imdb_dir.expanduser().resolve()

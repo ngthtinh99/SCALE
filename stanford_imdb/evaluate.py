@@ -22,7 +22,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 OUTPUT_COLUMNS = ("gen_text", "gen_text_2")
-LENGTH_BINS = ("513-1024", "1025-2048", ">2048")
+LENGTH_BINS = ("1025-2048", ">2048")
 INVALID_GENERATIONS = frozenset(("", "-1", "-1.0"))
 DOCUMENT_BATCH_SIZE = 16
 RECORD_FIELDS = (
@@ -47,10 +47,8 @@ SUCCESS_FIELDS = (
 
 
 def length_bin(token_count: int) -> str:
-    if token_count <= 512:
-        raise ValueError("RQ3 requires every source review to exceed 512 tokens")
     if token_count <= 1024:
-        return "513-1024"
+        raise ValueError("Stanford IMDb requires every source review to exceed 1024 tokens")
     if token_count <= 2048:
         return "1025-2048"
     return ">2048"
