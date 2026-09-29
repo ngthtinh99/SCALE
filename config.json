@@ -39,7 +39,6 @@
     "seed_base_parent_width": 3,
     "combined_parent_width": 4,
     "progressive_beam_width": 3,
-    "window_aware_repair": true,
     "window_repair_parent_width": 3,
     "window_repair_max_copies": 6,
     "window_repair_phase_count": 5

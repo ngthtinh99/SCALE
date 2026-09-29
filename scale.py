@@ -1525,7 +1525,7 @@ def run_document(
             beam = best_for_search(scored, config.progressive_beam_width)
             if not needs_more():
                 break
-    if needs_more() and config.window_aware_repair:
+    if needs_more():
         repair_parent_width = config.window_repair_parent_width
         repair_parents = [
             original,
