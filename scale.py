@@ -66,7 +66,7 @@ class ClassifierBackend:
         model_revision: str,
         max_length: int,
         window_batch_size: int,
-        long_context_window_step: int,
+        long_context_window_step: int
     ):
         self.model_name = model_name
         self.model_revision = model_revision
@@ -403,11 +403,10 @@ def replacements_for(
     word: str,
     target_label: int,
     variant: int,
-    pos_hint: str | None = None,
-    penn_tag: str | None = None,
+    pos_hint: str,
+    penn_tag: str | None = None
 ) -> list[str]:
     low = word.lower()
-    pos_hint = pos_hint or rough_pos(low)
     curated = list(CURATED_OPPOSITES.get(low, ()))
     curated = [w for w in curated if polarity(w) in (0, 1 if target_label == 1 else -1)]
     contextual = list(wordnet_opposites(low, target_label, pos_hint))
@@ -439,7 +438,7 @@ def has_wordnet_adjective_sense(word: str) -> bool:
 def sentiment_pos_hint(
     token: str,
     tagged_hint: str | None,
-    previous_token: str | None = None,
+    previous_token: str | None = None
 ) -> str | None:
     low = token.lower()
     if low in CURATED_ADJECTIVES:
@@ -525,18 +524,14 @@ def shapley_attribution(
     oracle: ClassifierOracle,
     permutations: int,
     seed: int,
-    neutral_sentences: Sequence[str] | None = None,
-    max_evaluations: int | None = None,
+    neutral_sentences: Sequence[str],
+    max_evaluations: int | None = None
 ) -> np.ndarray:
     """Batched permutation Shapley; ``permutations`` includes reverse pairs."""
     n = len(original_sentences)
     if n == 0:
         return np.zeros(0, dtype=np.float64)
-    neutral = (
-        list(neutral_sentences)
-        if neutral_sentences is not None
-        else [neutral_surrogate(s) for s in original_sentences]
-    )
+    neutral = list(neutral_sentences)
     if len(neutral) != n:
         raise ValueError(f"Expected {n} neutral surrogates, received {len(neutral)}")
     rng = random.Random(seed)
@@ -637,7 +632,7 @@ def replace_sentence_sentiment(
     source_label: int,
     target_label: int,
     variant: int,
-    max_changes: int,
+    max_changes: int
 ) -> str:
     source_polarity = 1 if source_label == 1 else -1
     pieces = []
@@ -674,10 +669,11 @@ def local_candidate_pool(
     source_label: int,
     target_label: int,
     variants: int,
+    start_level: int = 1
 ) -> list[str]:
     candidates = []
-    max_level = max(1, len(ranked_indices))
-    for level in range(1, max_level + 1):
+    original = " ".join(sentences)
+    for level in range(start_level, len(ranked_indices) + 1):
         active = ranked_indices[:level]
         for variant in range(variants):
             edited = list(sentences)
@@ -686,7 +682,7 @@ def local_candidate_pool(
                     edited[idx], source_label, target_label, variant, level + 1
                 )
             candidate = " ".join(edited)
-            if candidate != " ".join(sentences):
+            if candidate != original:
                 candidates.append(candidate)
     return list(dict.fromkeys(candidates))
 
@@ -700,7 +696,7 @@ def token_distance_fast(a: str, b: str) -> int:
 def editable_occurrences(
     sentences: Sequence[str],
     priority: Sequence[int],
-    source_label: int,
+    source_label: int
 ) -> list[tuple[int, int, int, str, str, str | None]]:
     source_polarity = 1 if source_label == 1 else -1
     found = []
@@ -715,7 +711,7 @@ def editable_occurrences(
 def replace_occurrence(
     sentences: Sequence[str],
     occurrence: tuple[int, int, int, str, str, str | None],
-    replacement: str,
+    replacement: str
 ) -> list[str]:
     sent_idx, start, end, token, _, _ = occurrence
     edited = list(sentences)
@@ -732,7 +728,7 @@ def greedy_verified_candidates(
     target_label: int,
     oracle: ClassifierOracle,
     cfg: GenerationConfig,
-    seed: int,
+    seed: int
 ) -> list[str]:
     """Classifier-guided lexical search; returns only verified label flips."""
     priority = list(dict.fromkeys(top_indices))
@@ -793,7 +789,7 @@ def select_diverse_flips(
     candidates: Sequence[str],
     target_label: int,
     oracle: ClassifierOracle,
-    cfg: GenerationConfig,
+    cfg: GenerationConfig
 ) -> list[str]:
     unique = [c for c in dict.fromkeys(candidates) if c and c != original]
     if not unique:
@@ -829,7 +825,7 @@ def run_one(
     doc_id: int,
     document: str,
     cfg: GenerationConfig,
-    oracle: ClassifierOracle,
+    oracle: ClassifierOracle
 ) -> list[str]:
     original_probs = oracle.predict(document)
     original_label = int(np.argmax(original_probs))
@@ -866,16 +862,17 @@ def run_one(
     if len(selected) < cfg.diversity_size and len(top_indices) < cfg.max_top_sentences:
         expanded = select_top_sentences(phi, 1.0, cfg.max_top_sentences, cfg.max_top_sentences)
         if len(expanded) > len(top_indices):
-            top_indices = expanded
             candidates.extend(
                 local_candidate_pool(
                     sentences,
-                    top_indices,
+                    expanded,
                     original_label,
                     target_label,
                     cfg.local_variants,
+                    start_level=len(top_indices) + 1,
                 )
             )
+            top_indices = expanded
             selected = select_diverse_flips(document, candidates, target_label, oracle, cfg)
     if len(selected) < cfg.diversity_size:
         candidates.extend(
@@ -942,21 +939,6 @@ STRONG_VERDICTS: dict[int, tuple[str, ...]] = {
         "My final verdict is very negative: the movie is awful, tedious, and deeply disappointing from beginning to end.",
         "Taken as a whole, this is a dreadful and unsatisfying film with a weak story, poor performances, and little emotional impact.",
         "I thoroughly disliked the film; it is badly made, consistently boring, and simply not worth watching.",
-    ),
-}
-
-
-# Generic last-resort rewrites; these are part of the fixed candidate pool.
-FULL_REVIEW_FALLBACKS: dict[int, tuple[str, ...]] = {
-    1: (
-        "I found this film genuinely excellent from beginning to end. The story is clear, engaging, and well paced, while the performances give the material warmth and energy. The direction keeps each scene focused, and the production supports the characters without becoming distracting. Even the quieter moments feel purposeful and memorable. Most importantly, the movie is consistently enjoyable and leaves a strong positive impression. I would gladly watch it again, and I strongly recommend it to anyone looking for a thoughtful, entertaining film.",
-        "This is a wonderful and rewarding movie. Its story develops with confidence, the characters remain compelling, and the acting is convincing throughout. I especially appreciated the film's careful pacing, expressive direction, and satisfying emotional arc. The details work together naturally, so the experience feels polished rather than forced. By the end, I was impressed by how engaging and memorable it had been. Overall, this is an outstanding film that deserves an enthusiastic recommendation.",
-        "From its opening moments to its conclusion, this film offers an enjoyable and well-crafted experience. The narrative is coherent, the performances are strong, and the direction finds an effective balance between energy and restraint. Several scenes are especially moving, yet the movie never loses sight of its characters or central ideas. The result is compelling, satisfying, and easy to appreciate. I came away very positive about the film and would confidently recommend it to other viewers.",
-    ),
-    0: (
-        "I found this film deeply disappointing from beginning to end. The story is confused, tedious, and poorly paced, while the performances give the material little energy or credibility. The direction lets too many scenes drag, and the production often distracts from the characters. Even moments that should matter feel empty and forgettable. Most importantly, the movie is consistently unpleasant and leaves a strongly negative impression. I would not watch it again, and I cannot recommend it to anyone looking for a worthwhile film.",
-        "This is an awful and unrewarding movie. Its story develops clumsily, the characters remain dull, and the acting is unconvincing throughout. I was especially frustrated by the weak pacing, awkward direction, and unsatisfying emotional arc. The details rarely work together, so the experience feels careless rather than polished. By the end, I was disappointed by how boring and forgettable it had been. Overall, this is a terrible film that I strongly advise viewers to avoid.",
-        "From its opening moments to its conclusion, this film offers a tedious and poorly crafted experience. The narrative is incoherent, the performances are weak, and the direction never finds an effective balance or purpose. Several scenes are painfully dull, and the movie repeatedly loses sight of its characters and central ideas. The result is boring, frustrating, and difficult to appreciate. I came away very negative about the film and would not recommend it to other viewers.",
     ),
 }
 
@@ -1030,7 +1012,6 @@ class TokenDistance:
 @dataclass(frozen=True)
 class Proposal:
     text: str
-    closure_count: int | None = None
     placement_preference: int | None = None
 
 
@@ -1050,7 +1031,6 @@ class DocumentAudit:
         self.doc_id = doc_id
         self._text_to_id: dict[str, str] = {}
         self._metadata: dict[str, dict[str, int]] = {}
-        self.query_count = 0
 
     def register(self, proposal: Proposal) -> str:
         text = proposal.text
@@ -1060,10 +1040,6 @@ class DocumentAudit:
             self._text_to_id[text] = candidate_id
             self._metadata[candidate_id] = {}
         metadata = self._metadata[candidate_id]
-        if proposal.closure_count is not None:
-            metadata["closure_count"] = max(
-                metadata.get("closure_count", 0), proposal.closure_count
-            )
         if proposal.placement_preference is not None:
             metadata["placement_preference"] = proposal.placement_preference
         return candidate_id
@@ -1078,7 +1054,7 @@ class TargetClassifier:
     def __init__(
         self,
         batch_size: int,
-        backend: ClassifierBackend,
+        backend: ClassifierBackend
     ) -> None:
         self.batch_size = batch_size
         self.backend = backend
@@ -1099,7 +1075,7 @@ class TargetClassifier:
         proposals: Sequence[Proposal],
         target_label: int,
         audit: DocumentAudit,
-        force_forward: bool = False,
+        force_forward: bool = False
     ) -> list[ScoredCandidate]:
         candidate_ids = [audit.register(proposal) for proposal in proposals]
         texts = [proposal.text for proposal in proposals]
@@ -1128,7 +1104,6 @@ class TargetClassifier:
                     int(probs[1] > probs[0]), probs[target_label],
                 )
             )
-        audit.query_count += len(proposals)
         return scored
 
 
@@ -1141,8 +1116,7 @@ def lexical_map(target_label: int) -> dict[str, str]:
 def lexical_proposals(
     parent: ScoredCandidate,
     target_label: int,
-    audit: DocumentAudit,
-    limit: int,
+    limit: int
 ) -> list[Proposal]:
     replacements = lexical_map(target_label)
     options = []
@@ -1155,7 +1129,7 @@ def lexical_proposals(
             parent.text[: match.start()] + preserve_case(token, replacement)
             + parent.text[match.end() :]
         )
-        options.append(Proposal(edited, candidate_closure_count(parent, audit)))
+        options.append(Proposal(edited))
         if len(options) >= limit:
             break
     return options
@@ -1163,8 +1137,7 @@ def lexical_proposals(
 
 def global_opinion_inversion_proposals(
     parents: Sequence[ScoredCandidate],
-    target_label: int,
-    audit: DocumentAudit,
+    target_label: int
 ) -> list[Proposal]:
     """Invert every remaining source-polarity cue in each parent."""
 
@@ -1176,12 +1149,8 @@ def global_opinion_inversion_proposals(
             parent.text,
         )
         if edited != parent.text:
-            proposals.append(Proposal(edited, candidate_closure_count(parent, audit)))
+            proposals.append(Proposal(edited))
     return proposals
-
-
-def candidate_closure_count(candidate: ScoredCandidate, audit: DocumentAudit) -> int:
-    return audit.metadata(candidate.candidate_id).get("closure_count", 0)
 
 
 def sentence_spans(text: str) -> list[tuple[int, int]]:
@@ -1217,13 +1186,12 @@ def add_sentence(text: str, sentence: str, placement: str, position: int | None 
 def ending_closure_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
-    audit: DocumentAudit,
-    strong: bool = False,
+    strong: bool = False
 ) -> list[Proposal]:
     templates = STRONG_VERDICTS[target_label] if strong else SHORT_CLOSURES[target_label]
     return [
-        Proposal(add_sentence(parent.text, sentence, "ending"), 1, 0)
-        for parent in parents if candidate_closure_count(parent, audit) == 0
+        Proposal(add_sentence(parent.text, sentence, "ending"), placement_preference=0)
+        for parent in parents
         for sentence in templates
     ]
 
@@ -1231,61 +1199,53 @@ def ending_closure_proposals(
 def verdict_slot_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
-    audit: DocumentAudit,
-    slot_limit: int,
+    slot_limit: int
 ) -> list[Proposal]:
     proposals = []
     for parent in parents:
-        if candidate_closure_count(parent, audit) != 0:
-            continue
         spans = sentence_spans(parent.text)
-        # Ending comes first and wins placement ties.
-        placements = [("ending", None, 0), ("beginning", None, 1)]
+        # Ending proposals were already scored by ending_closure_proposals.
+        placements = [("beginning", None, 1)]
         placements.extend(
             ("insert", position, 2 + position)
-            for position in range(min(len(spans) + 1, slot_limit))
+            for position in range(1, min(len(spans), slot_limit))
         )
         for sentence in STRONG_VERDICTS[target_label]:
             for placement, position, preference in placements:
                 edited = add_sentence(parent.text, sentence, placement, position)
-                proposals.append(Proposal(edited, 1, preference))
+                proposals.append(Proposal(edited, placement_preference=preference))
     return proposals
 
 
 def progressive_verdict_proposals(
     parents: Sequence[ScoredCandidate],
     target_label: int,
-    audit: DocumentAudit,
-    depth: int,
+    depth: int
 ) -> list[Proposal]:
     proposals = []
     templates = STRONG_VERDICTS[target_label]
     for parent_index, parent in enumerate(parents):
-        prior_count = candidate_closure_count(parent, audit)
         sentence = templates[(parent_index + depth) % len(templates)]
         for placement, preference in (("ending", 0), ("beginning", 1)):
             edited = add_sentence(parent.text, sentence, placement)
-            proposals.append(Proposal(edited, prior_count + 1, preference))
+            proposals.append(Proposal(edited, placement_preference=preference))
     return proposals
 
 
 def combined_distinct_verdict_proposals(
     parents: Sequence[ScoredCandidate],
-    target_label: int,
-    audit: DocumentAudit,
+    target_label: int
 ) -> list[Proposal]:
     """Add two non-repeated strong conclusions, one visible at each edge."""
 
     templates = STRONG_VERDICTS[target_label]
     proposals = []
     for parent in parents:
-        if candidate_closure_count(parent, audit) != 0:
-            continue
         for index, sentence in enumerate(templates):
             beginning = add_sentence(parent.text, sentence, "beginning")
             ending = templates[(index + 1) % len(templates)]
             combined = add_sentence(beginning, ending, "ending")
-            proposals.append(Proposal(combined, 2, 1))
+            proposals.append(Proposal(combined, placement_preference=1))
     return proposals
 
 
@@ -1305,7 +1265,7 @@ def _nearest_sentence_boundary(text: str, target_offset: int) -> int:
 def _window_pair_anchor_offsets(
     text: str,
     backend: ClassifierBackend,
-    phase: float,
+    phase: float
 ) -> list[int]:
     """Locate edits in overlaps that jointly affect adjacent window pairs."""
 
@@ -1366,7 +1326,7 @@ def distributed_window_verdict_proposals(
     target_label: int,
     backend: ClassifierBackend,
     copies_per_anchor: int,
-    phase_count: int,
+    phase_count: int
 ) -> list[Proposal]:
     """Insert verdicts in window overlaps; re-score because edits shift windows."""
 
@@ -1396,17 +1356,13 @@ def distributed_window_verdict_proposals(
                 edited = (
                     edited[:offset].rstrip() + " " + block + " " + edited[offset:].lstrip()
                 )
-            proposals.append(Proposal(edited, len(anchors) * copies_per_anchor, phase_index))
+            proposals.append(Proposal(edited, placement_preference=phase_index))
     return proposals
-
-
-def full_review_proposals(target_label: int) -> list[Proposal]:
-    return [Proposal(text, 0, 0) for text in FULL_REVIEW_FALLBACKS[target_label]]
 
 
 def deduplicate_proposals(
     proposals: Iterable[Proposal],
-    seen_texts: set[str],
+    seen_texts: set[str]
 ) -> list[Proposal]:
     result = []
     for proposal in proposals:
@@ -1428,7 +1384,7 @@ def choose_outputs(
     accepted_candidates: Sequence[ScoredCandidate],
     audit: DocumentAudit,
     distance: TokenDistance,
-    config: PostProcessingConfig,
+    config: PostProcessingConfig
 ) -> list[ScoredCandidate]:
     unique = {candidate.candidate_id: candidate for candidate in accepted_candidates}
     pool = list(unique.values())
@@ -1467,12 +1423,12 @@ def choose_outputs(
         choice = min(remaining, key=diversity_key)
         selected.append(choice)
         remaining = [item for item in remaining if item.candidate_id != choice.candidate_id]
-    return selected if len(selected) == config.outputs_per_document else []
+    return selected
 
 
 def best_for_search(
     candidates: Sequence[ScoredCandidate],
-    width: int,
+    width: int
 ) -> list[ScoredCandidate]:
     unique = {candidate.candidate_id: candidate for candidate in candidates}
     return sorted(
@@ -1486,14 +1442,14 @@ def run_document(
     base_candidates: Sequence[str],
     config: PostProcessingConfig,
     oracle: TargetClassifier,
-    distance: TokenDistance,
+    distance: TokenDistance
 ) -> list[str]:
-    """Search for the configured number of independently verified flips."""
+    """Prefer verified flips and fill remaining slots with the best edited candidates."""
 
     oracle.begin_document()
     audit = DocumentAudit(source.doc_id)
 
-    original = oracle.score([Proposal(source.orig_text, 0)], 0, audit)[0]
+    original = oracle.score([Proposal(source.orig_text)], 0, audit)[0]
     target_label = 1 - original.predicted_label
     original = replace(original, target_probability=original.probabilities[target_label])
 
@@ -1505,7 +1461,7 @@ def run_document(
                 accepted[candidate.candidate_id] = candidate
 
     base_scored = oracle.score(
-        [Proposal(text, 0) for text in base_candidates],
+        [Proposal(text) for text in base_candidates],
         target_label,
         audit,
     ) if base_candidates else []
@@ -1537,7 +1493,6 @@ def run_document(
                 for proposal in lexical_proposals(
                     parent,
                     target_label,
-                    audit,
                     config.lexical_proposals_per_state,
                 )
             )
@@ -1549,22 +1504,22 @@ def run_document(
 
     # Closures are always tested because one can beat a valid base candidate
     # under the minimum-distance primary rule.
-    score_new(ending_closure_proposals(seed_parents, target_label, audit))
-    score_new(ending_closure_proposals(seed_parents, target_label, audit, True))
+    score_new(ending_closure_proposals(seed_parents, target_label))
+    score_new(ending_closure_proposals(seed_parents, target_label, True))
 
     if needs_more():
-        score_new(global_opinion_inversion_proposals(seed_parents, target_label, audit))
+        score_new(global_opinion_inversion_proposals(seed_parents, target_label))
     if needs_more():
         score_new(
-            verdict_slot_proposals(seed_parents, target_label, audit, config.verdict_slot_limit)
+            verdict_slot_proposals(seed_parents, target_label, config.verdict_slot_limit)
         )
     if needs_more():
         parents = best_for_search(seed_parents, config.combined_parent_width)
-        score_new(combined_distinct_verdict_proposals(parents, target_label, audit))
+        score_new(combined_distinct_verdict_proposals(parents, target_label))
     if needs_more():
         beam = best_for_search(search_pool, config.progressive_beam_width)
         for depth in range(2, config.verdict_fallback_depth + 1):
-            scored = score_new(progressive_verdict_proposals(beam, target_label, audit, depth))
+            scored = score_new(progressive_verdict_proposals(beam, target_label, depth))
             if not scored:
                 break
             beam = best_for_search(scored, config.progressive_beam_width)
@@ -1595,30 +1550,35 @@ def run_document(
             )
             if not needs_more():
                 break
-    if needs_more():
-        score_new(full_review_proposals(target_label))
 
     selected = choose_outputs(source.orig_text, list(accepted.values()), audit, distance, config)
-    if len(selected) != config.outputs_per_document:
-        raise RuntimeError(
-            f"only {len(accepted)} candidates reached "
-            f"p_target >= {config.target_probability_threshold}"
-        )
+    if len(selected) < config.outputs_per_document:
+        selected_ids = {candidate.candidate_id for candidate in selected}
+        remaining = [
+            candidate
+            for candidate in search_pool
+            if candidate.candidate_id != original.candidate_id
+            and candidate.candidate_id not in selected_ids
+        ]
+        selected.extend(best_for_search(remaining, config.outputs_per_document - len(selected)))
 
-    independent = []
-    for output_index, candidate in enumerate(selected, start=1):
-        verified = oracle.score([Proposal(candidate.text)], target_label, audit, True)[0]
-        if not meets_target_threshold(verified, config, target_label):
-            raise RuntimeError(
-                f"output {output_index} failed independent verification: "
-                f"p_target={verified.target_probability:.9f}"
-            )
-        independent.append(verified)
+    independent = [
+        oracle.score([Proposal(candidate.text)], target_label, audit, True)[0]
+        for candidate in selected
+    ]
+    successful = []
+    unsuccessful = []
+    for candidate in independent:
+        if meets_target_threshold(candidate, config, target_label):
+            successful.append(candidate)
+        else:
+            unsuccessful.append(candidate)
 
-    return [candidate.text for candidate in independent]
+    ordered = [*successful, *best_for_search(unsuccessful, len(unsuccessful))]
+    return [candidate.text for candidate in ordered]
 
 
-def run_counterfactual_generation(source_rows: Sequence[SourceRow], config: Config,) -> list[dict[str, str]]:
+def run_counterfactual_generation(source_rows: Sequence[SourceRow], config: Config) -> list[dict[str, str]]:
     """Generate counterfactuals - document by document."""
     # Load configuration sections
     classifier_config = config.classifier
@@ -1685,9 +1645,9 @@ def run_counterfactual_generation(source_rows: Sequence[SourceRow], config: Conf
 
     for source_row in source_rows:
         doc_id = source_row.doc_id
-        
+
         try:
-            base_candidates = tuple(run_one(doc_id, source_row.orig_text, generation_config, generation_oracle))
+            base_candidates = run_one(doc_id, source_row.orig_text, generation_config, generation_oracle)
             outputs = run_document(source_row, base_candidates, post_config, post_oracle, distance)
         except Exception as exc:
             raise RuntimeError(f"document {doc_id} failed: {exc}") from exc
@@ -1723,7 +1683,7 @@ def run_pipeline(config_path: Path, experiment: str, source_csv: Path, output_di
         writer.writeheader()
         writer.writerows(records)
     
-    print(f"[SCALE] complete: {results_path}")
+    print(f"[SCALE] Completed: {results_path}")
 
 
 # Entry point

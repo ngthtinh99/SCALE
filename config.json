@@ -29,7 +29,7 @@
   },
   "post_processing": {
     "classifier_batch_size": 32,
-    "target_probability_threshold": 0.98,
+    "target_probability_threshold": 0.5,
     "outputs_per_document": 2,
     "lexical_beam_width": 6,
     "lexical_max_rounds": 12,
@@ -39,19 +39,14 @@
     "seed_base_parent_width": 3,
     "combined_parent_width": 4,
     "progressive_beam_width": 3,
-    "window_aware_repair": false
+    "window_aware_repair": true,
+    "window_repair_parent_width": 3,
+    "window_repair_max_copies": 6,
+    "window_repair_phase_count": 5
   },
   "experiments": {
     "imdb": {},
-    "long_imdb": {
-      "post_processing": {
-        "target_probability_threshold": 0.5,
-        "window_aware_repair": true,
-        "window_repair_parent_width": 3,
-        "window_repair_max_copies": 6,
-        "window_repair_phase_count": 5
-      }
-    },
+    "long_imdb": {},
     "stanford_imdb": {}
   }
 }

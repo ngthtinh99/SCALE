@@ -1,0 +1,159 @@
+{
+  "schema_version": "scale-long-imdb-comparison-v3",
+  "source": {
+    "path": "/content/drive/MyDrive/SCALE/long_imdb/data/imdb_long.csv",
+    "documents": 64,
+    "selection": "the 64 reviews longer than 512 BERT input tokens among iFlip's released 500-row IMDb sample"
+  },
+  "scale_results": {
+    "path": "/content/drive/MyDrive/SCALE/long_imdb/outputs/results.csv"
+  },
+  "protocol": {
+    "classifier": "textattack/bert-base-uncased-imdb",
+    "classifier_revision": "c70b9f391af2067f7eff69a03940218bba9b8d39",
+    "tokenizer_use_fast": true,
+    "window_size": 512,
+    "stride": 256,
+    "aggregation": "majority vote; lowest class id breaks an exact tie",
+    "semantic_similarity": "sentence-transformers/all-MiniLM-L6-v2 cosine similarity",
+    "full_document_token_edit_rate": "normalized Levenshtein distance over complete BERT token-id sequences; lower is better",
+    "perplexity": "Hugging Face evaluate perplexity with GPT-2 after iFlip-compatible 1,024-character truncation",
+    "device": "cuda"
+  },
+  "diagnostics": {
+    "source_classifier_accuracy": 0.921875,
+    "source_majority_vote_ties": 2,
+    "counterfactual_majority_vote_ties": 20
+  },
+  "methods": {
+    "SCALE": {
+      "documents": 64,
+      "flip_rate": 1.0,
+      "semantic_similarity": 0.9868344003334641,
+      "perplexity": 43.47543129324913,
+      "full_document_token_edit_rate": 0.0266852109297922
+    },
+    "iFlip-NL (Llama-3.3-70B)": {
+      "documents": 64,
+      "flip_rate": 0.96875,
+      "semantic_similarity": 0.9204471642151475,
+      "perplexity": 38.05896419286728,
+      "full_document_token_edit_rate": 0.40025096695018814
+    },
+    "FIZLE (Llama-3.3-70B)": {
+      "documents": 64,
+      "flip_rate": 0.90625,
+      "semantic_similarity": 0.8373629339039326,
+      "perplexity": 34.100329995155334,
+      "full_document_token_edit_rate": 0.641613977808733
+    },
+    "Causal What-Ifs (Llama-3.3-70B)": {
+      "documents": 64,
+      "flip_rate": 0.734375,
+      "semantic_similarity": 0.7318772342987359,
+      "perplexity": 29.97046636044979,
+      "full_document_token_edit_rate": 0.8789508126525866
+    }
+  },
+  "descriptive_leader_check": {
+    "scope": "released row-aligned methods evaluated on Long-IMDb-64",
+    "criteria": "descriptive point-estimate lead over every baseline in both LFR and iFlip-compatible prefix SS",
+    "confirmatory_test": false,
+    "best_baseline_flip_rate": 0.96875,
+    "best_baseline_semantic_similarity": 0.9204471642151475,
+    "observed": true
+  },
+  "paired_inference": {
+    "difference_orientation": "SCALE - baseline",
+    "bootstrap": {
+      "replicates": 10000,
+      "seed": 20260723,
+      "interval": "paired percentile 95%"
+    },
+    "flip_test": {
+      "test": "exact two-sided McNemar",
+      "family": "three SCALE-versus-baseline comparisons",
+      "multiplicity": "Holm"
+    },
+    "comparisons": [
+      {
+        "baseline": "iFlip-NL (Llama-3.3-70B)",
+        "documents": 64,
+        "both_flip": 62,
+        "scale_only_flips": 2,
+        "baseline_only_flips": 0,
+        "both_fail": 0,
+        "flip_rate_difference": 0.03125,
+        "mcnemar_p_raw": 0.5,
+        "semantic_similarity_difference": {
+          "estimate": 0.06638723611831665,
+          "ci_low": 0.05296889594756067,
+          "ci_high": 0.08031764621846377
+        },
+        "perplexity_difference": {
+          "estimate": 5.416467100381851,
+          "ci_low": 2.9014507085084915,
+          "ci_high": 8.150851765275
+        },
+        "full_document_token_edit_rate_difference": {
+          "estimate": -0.37356575602039593,
+          "ci_low": -0.4189676093267529,
+          "ci_high": -0.3295659801790072
+        },
+        "mcnemar_p_holm": 0.5
+      },
+      {
+        "baseline": "FIZLE (Llama-3.3-70B)",
+        "documents": 64,
+        "both_flip": 58,
+        "scale_only_flips": 6,
+        "baseline_only_flips": 0,
+        "both_fail": 0,
+        "flip_rate_difference": 0.09375,
+        "mcnemar_p_raw": 0.03125,
+        "semantic_similarity_difference": {
+          "estimate": 0.14947146642953157,
+          "ci_low": 0.12337980046868324,
+          "ci_high": 0.17835389585234224
+        },
+        "perplexity_difference": {
+          "estimate": 9.375101298093796,
+          "ci_low": 6.365476559847593,
+          "ci_high": 12.526628971099852
+        },
+        "full_document_token_edit_rate_difference": {
+          "estimate": -0.6149287668789407,
+          "ci_low": -0.6705750840311643,
+          "ci_high": -0.5564258052644034
+        },
+        "mcnemar_p_holm": 0.0625
+      },
+      {
+        "baseline": "Causal What-Ifs (Llama-3.3-70B)",
+        "documents": 64,
+        "both_flip": 47,
+        "scale_only_flips": 17,
+        "baseline_only_flips": 0,
+        "both_fail": 0,
+        "flip_rate_difference": 0.265625,
+        "mcnemar_p_raw": 1.52587890625e-05,
+        "semantic_similarity_difference": {
+          "estimate": 0.2549571660347283,
+          "ci_low": 0.22655869617592544,
+          "ci_high": 0.28345509119099005
+        },
+        "perplexity_difference": {
+          "estimate": 13.50496493279934,
+          "ci_low": 10.12715161703527,
+          "ci_high": 16.87274870760739
+        },
+        "full_document_token_edit_rate_difference": {
+          "estimate": -0.8522656017227945,
+          "ci_low": -0.8746097946636839,
+          "ci_high": -0.826097450542721
+        },
+        "mcnemar_p_holm": 4.57763671875e-05
+      }
+    ]
+  }
+}
