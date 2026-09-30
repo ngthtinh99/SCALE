@@ -1,0 +1,7 @@
+group,source_length_stratum,output_column,output,n_requested,n_valid,n_successes,label_flip_rate,spacy_edits_median,spacy_edits_q25,spacy_edits_q75,mean_full_edit
+all,All 43 reviews,gen_text,Primary,43,43,43,1.0,17.0,6.0,65.0,0.026672269739262396
+all,All 43 reviews,gen_text_2,Second,43,43,43,1.0,42.0,32.0,89.0,0.04538537137365524
+1025-2048,"1,025--2,048 tokens",gen_text,Primary,32,32,32,1.0,16.5,5.0,57.0,0.028821957540135248
+1025-2048,"1,025--2,048 tokens",gen_text_2,Second,32,32,32,1.0,40.5,30.75,74.0,0.04670052798473005
+>2048,"Above 2,048 tokens",gen_text,Primary,11,11,11,1.0,23.0,8.0,88.0,0.02041863250035958
+>2048,"Above 2,048 tokens",gen_text_2,Second,11,11,11,1.0,52.0,40.0,174.0,0.0415594612323467

@@ -1,0 +1,19 @@
+\begin{table*}[t]
+\caption{Results on the Stanford-IMDb-43 dataset. Validity and edit burden are reported for the primary and secondary outputs. Values in brackets indicate the interquartile range (IQR). Edit statistics use valid outputs; label flip rates use all requested outputs.}
+\label{tab:stanford-imdb-results}
+\centering\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Source length stratum & Output & Label Flip Rate & Median spaCy edits [IQR] & Mean FullEdit\\
+\midrule
+All 43 reviews & Primary & 1.00 & 17 [6, 65] & 0.0267\\
+ & Second & 1.00 & 42 [32, 89] & 0.0454\\
+\midrule
+1,025--2,048 tokens & Primary & 1.00 & 16.5 [5, 57] & 0.0288\\
+ & Second & 1.00 & 40.5 [30.75, 74] & 0.0467\\
+\midrule
+Above 2,048 tokens & Primary & 1.00 & 23 [8, 88] & 0.0204\\
+ & Second & 1.00 & 52 [40, 174] & 0.0416\\
+\bottomrule
+\end{tabular}
+\end{table*}
